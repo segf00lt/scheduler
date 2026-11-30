@@ -45,6 +45,7 @@ export interface ProcessState {
 let nextProcessId = 0;
 let schedulerQuantum = 6;
 let schedulerMode: SchedulerMode = "fifo";
+const CUSTOM_PRIORITY_WEIGHT = 10;
 
 const opcodeQuantumCost: Record<Opcode, number> = {
   GOTO: 1, IFGOTO: 1, ADD: 1, SUB: 1, MUL: 1, DIV: 1, LT: 1, GTE: 1,
@@ -60,7 +61,7 @@ function exponentialMovingAverage(previous: number, sample: number, alpha = 0.12
 }
 
 function isPreemptive(mode: SchedulerMode): boolean {
-  return mode === "strf" || mode === "round_robin" || mode === "priority" || mode === "edf";
+  return mode === "strf" || mode === "round_robin" || mode === "priority" || mode === "edf" || mode === "custom";
 }
 
 function createProcess(program: Program, priority = 0, deadline = Infinity): ProcessState {
@@ -78,11 +79,34 @@ function remainingInstructions(p: ProcessState): number {
   return p.maxPcValue - p.pc + 1;
 }
 
-function sortQueue(queue: ProcessState[]): void {
+function sortQueue(queue: ProcessState[], currentTick = 0): void {
   switch(schedulerMode) {
     case "fifo": case "round_robin":
     return;
     case "custom":
+    queue.sort((a, b) => {
+      const leftA = a.deadline - currentTick;
+      const leftB = b.deadline - currentTick;
+      const overdueA = leftA <= 0;
+      const overdueB = leftB <= 0;
+
+      // Regime de emergência (fura-fila): prazo zerado ou negativo tem prioridade absoluta
+      if(overdueA !== overdueB) return overdueA ? -1 : 1;
+      // Desempate entre atrasados: menor valor negativo primeiro (mais tempo atrasado)
+      if(overdueA && overdueB) return leftA - leftB;
+
+      // Processos sem deadline (Infinity) ficam no fim da fila normal ordenados por prioridade
+      const infA = !Number.isFinite(leftA);
+      const infB = !Number.isFinite(leftB);
+      if(infA && infB) return a.priority - b.priority;
+      if(infA !== infB) return infA ? 1 : -1;
+
+      // Regime normal: score = edf restante + (W * prioridade)
+      const scoreA = leftA + CUSTOM_PRIORITY_WEIGHT * a.priority;
+      const scoreB = leftB + CUSTOM_PRIORITY_WEIGHT * b.priority;
+      if(scoreA !== scoreB) return scoreA - scoreB;
+      return leftA - leftB;
+    });
     return;
     case "sjf":
     queue.sort((a, b) => a.instructions.length - b.instructions.length);
@@ -94,7 +118,7 @@ function sortQueue(queue: ProcessState[]): void {
     queue.sort((a, b) => a.priority - b.priority);
     return;
     case "edf":
-    queue.sort((a, b) => a.deadline - b.deadline);
+    queue.sort((a, b) => a.deadline === b.deadline ? 0 : a.deadline - b.deadline);
     return;
   }
 }
@@ -272,9 +296,10 @@ async function processScheduler(initial: ProcessState[]): Promise<ProcessState[]
   const exitedQueue: ProcessState[] = [];
   let blockedQueue: ProcessState[] = [];
   const ignoreQuantum = !isPreemptive(schedulerMode);
+  let currentTick = 0;
 
   while(currentQueue.length > 0) {
-    sortQueue(currentQueue);
+    sortQueue(currentQueue, currentTick);
 
     const nextQueue: ProcessState[] = [];
 
@@ -285,7 +310,7 @@ async function processScheduler(initial: ProcessState[]): Promise<ProcessState[]
         continue;
       }
 
-      processRunStep(p, ignoreQuantum);
+      currentTick += processRunStep(p, ignoreQuantum);
 
       if((p.status as ProcessStatus) === "exit") {
         console.log(`process ${p.id} exitedQueue...`);
@@ -370,7 +395,7 @@ function assemble(source: string): Program {
 
 function main(argv: string[]): number {
   if(argv.length < 2) {
-    console.error("Usage: scheduler.ts <fifo|round_robin|sjf|strf|priority|custom|edf> <file.asm>...");
+    console.error("Usage: scheduler.ts <fifo|round_robin|sjf|strf|priority|custom|edf> <file.asm[:deadline[:priority]]>...");
     return 1;
   }
   const mode = argv[0] as SchedulerMode;
@@ -380,12 +405,17 @@ function main(argv: string[]): number {
   const queue: ProcessState[] = [];
   try {
     for(const arg of argv.slice(1)) {
-      const [path, rawDeadline] = arg.split(":");
-      const deadline = rawDeadline !== undefined ? Number(rawDeadline) : Infinity;
+      const drivePrefix = /^[a-zA-Z]:[\\/]/.test(arg) ? arg.slice(0, 2) : "";
+      const [rawPath, rawDeadline, rawPriority] = arg.slice(drivePrefix.length).split(":");
+      const path = drivePrefix + rawPath;
+      const deadline = rawDeadline !== undefined && rawDeadline !== "" ? Number(rawDeadline) : Infinity;
+      const priority = rawPriority !== undefined && rawPriority !== "" ? Number(rawPriority) : 0;
+      assert(!Number.isNaN(deadline) && deadline !== -Infinity, `Invalid deadline '${rawDeadline}'`);
+      assert(!Number.isNaN(priority) && Number.isFinite(priority), `Invalid priority '${rawPriority}'`);
 
       if(!fs.existsSync(path)) throw new Error(`No such file '${path}'`);
       const program = assemble(fs.readFileSync(path, "utf8"));
-      queue.push(createProcess(program, 0, deadline));
+      queue.push(createProcess(program, priority, deadline));
     }
     processScheduler(queue);
     return 0;
@@ -395,4 +425,8 @@ function main(argv: string[]): number {
   }
 }
 
-if(require.main === module) process.exitCode = main(process.argv.slice(2));
+const isMainModule = typeof require !== "undefined" && typeof module !== "undefined"
+  ? require.main === module
+  : typeof process.argv[1] === "string" && /(?:^|[\\/])scheduler(?:\.(?:ts|mts|cts|js|mjs|cjs))?$/i.test(process.argv[1]);
+
+if(isMainModule) process.exitCode = main(process.argv.slice(2));
