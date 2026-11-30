@@ -425,6 +425,12 @@ p {
 /* ==========================================================================
    Editor (painel esquerdo)
    ========================================================================== */
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .field-row {
   display: flex;
   flex-direction: column;
@@ -915,6 +921,29 @@ p {
 .stats-table td:nth-child(3) {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.deadline-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deadline-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.deadline-pill.is-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.deadline-pill.is-missed {
+  background: var(--error-bg);
+  color: var(--error);
 }
 
 /* Console -------------------------------------------------------------------- */

@@ -1,5 +1,6 @@
 // Frontend type entry point. Contracts are defined by the scheduler backend.
 export type {
+  ProcessInput,
   ProcessSummary,
   ProgramInfo,
   ProgramsResponse,

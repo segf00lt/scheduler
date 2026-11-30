@@ -15,6 +15,7 @@ import {
   MIN_QUANTUM,
   runScheduler,
   SCHEDULER_MODES,
+  type ProcessInput,
   type ProcessSummary,
   type ProcessState,
   type ProgramInfo,
@@ -61,12 +62,32 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
   if (!Array.isArray(data.processes) || data.processes.length === 0 || data.processes.length > MAX_PROCESSES) {
     return { ok: false, message: `Adicione de 1 a ${MAX_PROCESSES} processos.` };
   }
-  const processes: { source: string }[] = [];
+  const processes: ProcessInput[] = [];
   for (const item of data.processes) {
-    const source = typeof item === 'object' && item !== null ? (item as { source?: unknown }).source : undefined;
+    const record = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : null;
+    const source = record?.source;
     if (typeof source !== 'string' || source.trim() === '') return { ok: false, message: 'Cada processo precisa de código assembly.' };
     if (Buffer.byteLength(source, 'utf8') > MAX_SOURCE_BYTES) return { ok: false, message: 'Um dos programas é grande demais.' };
-    processes.push({ source });
+
+    const rawPriority = record?.priority;
+    let priority = 0;
+    if (rawPriority !== undefined && rawPriority !== null) {
+      if (typeof rawPriority !== 'number' || !Number.isFinite(rawPriority)) {
+        return { ok: false, message: 'A prioridade de cada processo deve ser um número finito.' };
+      }
+      priority = rawPriority;
+    }
+
+    const rawDeadline = record?.deadline;
+    let deadline: number | null = null;
+    if (rawDeadline !== undefined && rawDeadline !== null) {
+      if (typeof rawDeadline !== 'number' || Number.isNaN(rawDeadline) || rawDeadline < 0) {
+        return { ok: false, message: 'O deadline de cada processo deve ser um número maior ou igual a 0, ou vazio.' };
+      }
+      deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
+    }
+
+    processes.push({ source, priority, deadline });
   }
   if (typeof data.quantum !== 'number' || !Number.isInteger(data.quantum) || data.quantum < MIN_QUANTUM || data.quantum > MAX_QUANTUM) {
     return { ok: false, message: `O quantum deve ser um inteiro entre ${MIN_QUANTUM} e ${MAX_QUANTUM}.` };
@@ -84,19 +105,28 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
 
 function makeResult(session: Session, finishedProcesses: ProcessState[] = [], error: unknown = null, timedOut = false): RunResult {
   const events = [...session.events];
-  const processes: ProcessSummary[] = session.request.processes.map((_, id) => {
+  const processes: ProcessSummary[] = session.request.processes.map((input, id) => {
     const processEvents = events.filter((event) => event.process === id);
     const exits = events.filter((event) => event.kind === 'exit');
     const exitIndex = exits.findIndex((event) => event.process === id);
     const state = finishedProcesses.find((process) => process.id === id);
+    const priority = state?.priority ?? input.priority ?? 0;
+    const rawDeadline = state?.deadline ?? input.deadline ?? Infinity;
+    const deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
+    const turnaroundTime = state?.completionTime ?? null;
+    const missedDeadline =
+      deadline !== null && turnaroundTime !== null ? turnaroundTime > deadline : null;
     return {
       id,
+      priority,
+      deadline,
+      missedDeadline,
       prints: processEvents.filter((event) => event.kind === 'print').map((event) => event.value ?? ''),
       requestedInput: processEvents.filter((event) => event.kind === 'input').length,
       preemptions: processEvents.filter((event) => event.kind === 'preempt').length,
       exitOrder: exitIndex < 0 ? null : exitIndex + 1,
       averageQuantum: state?.avgQuantumUsed ?? null,
-      turnaroundTime: state?.completionTime ?? null,
+      turnaroundTime,
     };
   });
   const message = timedOut ? 'A simulação excedeu 60 segundos.' : error instanceof Error ? error.message : error ? String(error) : null;
@@ -119,7 +149,7 @@ function startSession(request: RunRequest): Session {
     session.status = 'done';
     session.waitingInput = null;
   }, RUN_TIMEOUT_MS);
-  void runScheduler(request.processes.map((process) => process.source), request.mode, request, {
+  void runScheduler(request.processes, request.mode, request, {
     maxInstructions: MAX_INSTRUCTIONS,
     output: (text) => { session.fullOutput += text; },
     tick: (tick) => session.ticks.push(tick),

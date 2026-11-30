@@ -17,11 +17,16 @@ export function SummaryView({ result }: Props) {
     ? completed.reduce((sum, process) => sum + (process.turnaroundTime ?? 0), 0) / completed.length
     : null;
   const prints = events.filter((e) => e.kind === 'print').length;
+  const withDeadline = processes.filter((p) => p.deadline !== null);
+  const metDeadline = withDeadline.filter((p) => p.missedDeadline === false).length;
 
   const cards = [
     { label: 'Modo', value: modeInfo?.label ?? mode, help: modeInfo?.preemptive ? 'Preemptivo' : 'Não preemptivo' },
     { label: 'Terminaram', value: `${finished} de ${processes.length}`, help: 'Processos que chegaram ao fim.' },
     { label: 'Turnaround médio', value: averageTurnaround === null ? '—' : fmtTurnaround(averageTurnaround), help: 'Tempo médio entre a chegada (t = 0) e o término.' },
+    ...(withDeadline.length > 0
+      ? [{ label: 'Deadlines cumpridos', value: `${metDeadline} de ${withDeadline.length}`, help: 'Processos com prazo que terminaram até o deadline.' }]
+      : []),
     { label: 'Prints', value: String(prints), help: 'Valores impressos pelos processos.' },
     { label: 'Entradas usadas', value: String(inputsUsed.length), help: inputsUsed.length ? inputsUsed.join(', ') : 'Nenhuma.' },
   ];
@@ -49,6 +54,8 @@ export function SummaryView({ result }: Props) {
               <th scope="col">Prints (r0)</th>
               <th scope="col">Ordem de término</th>
               <th scope="col">Turnaround</th>
+              <th scope="col">Prioridade</th>
+              <th scope="col">Deadline</th>
               <th scope="col">Quantum médio usado</th>
             </tr>
           </thead>
@@ -68,6 +75,21 @@ export function SummaryView({ result }: Props) {
                 <td>{stat.prints.length ? stat.prints.join(', ') : '—'}</td>
                 <td>{stat.exitOrder ?? '—'}</td>
                 <td>{stat.turnaroundTime === null ? '—' : fmtTurnaround(stat.turnaroundTime)}</td>
+                <td>{stat.priority}</td>
+                <td>
+                  {stat.deadline === null ? (
+                    'Sem prazo (∞)'
+                  ) : (
+                    <span className="deadline-cell">
+                      <span>{fmtTurnaround(stat.deadline)}</span>
+                      {stat.missedDeadline !== null && (
+                        <span className={`deadline-pill ${stat.missedDeadline ? 'is-missed' : 'is-ok'}`}>
+                          {stat.missedDeadline ? 'Estourou' : 'Cumpriu'}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </td>
                 <td>
                   {stat.averageQuantum === null || !modeInfo?.preemptive
                     ? '—'

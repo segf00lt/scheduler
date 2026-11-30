@@ -1,5 +1,6 @@
 
-export const SCHEDULER_MODES = ["fifo", "round_robin", "sjf", "strf", "priority", "custom"] as const;
+export const SCHEDULER_MODES = ["fifo", "round_robin", "sjf", "strf", "priority", "edf", "custom"] as const;
+export const CUSTOM_PRIORITY_WEIGHT = 10;
 export const DEFAULT_QUANTUM = 6;
 export const MIN_QUANTUM = 1;
 export const MAX_QUANTUM = 20;
@@ -31,9 +32,15 @@ export interface SchedulerOptions {
   preemptionDuration: number;
 }
 
+export interface ProcessInput {
+  source: string;
+  priority?: number;
+  deadline?: number | null;
+}
+
 export interface RunRequest extends SchedulerOptions {
   mode: SchedulerMode;
-  processes: { source: string }[];
+  processes: ProcessInput[];
 }
 
 export interface RunSnapshot {
@@ -68,6 +75,9 @@ export interface TickInfo {
 
 export interface ProcessSummary {
   id: number;
+  priority: number;
+  deadline: number | null;
+  missedDeadline: boolean | null;
   prints: string[];
   requestedInput: number;
   preemptions: number;
@@ -119,6 +129,7 @@ export type ProcessStatus = "run" | "block" | "exit";
 export interface ProcessState {
   id: number;
   priority: number;
+  deadline: number;
   instructions: Instruction[];
   pc: number;
   registers: bigint[];
@@ -147,7 +158,7 @@ function exponentialMovingAverage(previous: number, sample: number, alpha = 0.12
 }
 
 export function isPreemptiveMode(mode: SchedulerMode): boolean {
-  return mode === "strf" || mode === "round_robin" || mode === "priority";
+  return mode === "strf" || mode === "round_robin" || mode === "priority" || mode === "edf" || mode === "custom";
 }
 
 export function isBlockingEvent(event: SchedulerEvent | SchedulerEventKind | null | undefined): boolean {
@@ -155,10 +166,10 @@ export function isBlockingEvent(event: SchedulerEvent | SchedulerEventKind | nul
   return kind === 'input' || kind === 'print';
 }
 
-function createProcess(program: Program, id: number, priority = 0): ProcessState {
+function createProcess(program: Program, id: number, priority = 0, deadline = Infinity): ProcessState {
   assert(program.instructions.length > 0, "Cannot create a process from an empty program");
   return {
-    id, priority, instructions: program.instructions, pc: 0,
+    id, priority, deadline, instructions: program.instructions, pc: 0,
     registers: Array.from({ length: 256 }, () => 0n), memory: new Uint8Array(64 * 1024),
     maxPcValue: program.instructions.length - 1, status: "run",
     quantumUsedThisRun: 0, avgQuantumUsed: 0,
@@ -172,11 +183,34 @@ function remainingInstructions(p: ProcessState): number {
   return p.maxPcValue - p.pc + 1;
 }
 
-function sortQueue(queue: ProcessState[], mode: SchedulerMode): void {
+function sortQueue(queue: ProcessState[], mode: SchedulerMode, currentTick = 0): void {
   switch(mode) {
     case "fifo": case "round_robin":
     return;
     case "custom":
+    queue.sort((a, b) => {
+      const leftA = a.deadline - currentTick;
+      const leftB = b.deadline - currentTick;
+      const overdueA = leftA <= 0;
+      const overdueB = leftB <= 0;
+
+      // Regime de emergência (fura-fila): prazo zerado ou negativo tem prioridade absoluta
+      if(overdueA !== overdueB) return overdueA ? -1 : 1;
+      // Desempate entre atrasados: menor valor negativo primeiro (mais tempo atrasado)
+      if(overdueA && overdueB) return leftA === leftB ? 0 : leftA - leftB;
+
+      // Processos sem deadline (Infinity) ficam no fim da fila normal ordenados por prioridade
+      const infA = !Number.isFinite(leftA);
+      const infB = !Number.isFinite(leftB);
+      if(infA && infB) return a.priority - b.priority;
+      if(infA !== infB) return infA ? 1 : -1;
+
+      // Regime normal: score = timeLeft + (W * prioridade)
+      const scoreA = leftA + CUSTOM_PRIORITY_WEIGHT * a.priority;
+      const scoreB = leftB + CUSTOM_PRIORITY_WEIGHT * b.priority;
+      if(scoreA !== scoreB) return scoreA - scoreB;
+      return leftA - leftB;
+    });
     return;
     case "sjf":
     queue.sort((a, b) => a.instructions.length - b.instructions.length);
@@ -186,6 +220,9 @@ function sortQueue(queue: ProcessState[], mode: SchedulerMode): void {
     return;
     case "priority":
     queue.sort((a, b) => a.priority - b.priority);
+    return;
+    case "edf":
+    queue.sort((a, b) => a.deadline === b.deadline ? 0 : a.deadline - b.deadline);
     return;
   }
 }
@@ -422,7 +459,7 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
   };
 
   while(currentQueue.length > 0) {
-    sortQueue(currentQueue, mode);
+    sortQueue(currentQueue, mode, clock.tick);
 
     const nextQueue: ProcessState[] = [];
 
@@ -544,12 +581,19 @@ export function assemble(source: string): Program {
   return { instructions };
 }
 
-export async function runScheduler(sources: string[], mode: SchedulerMode, options: SchedulerOptions, callbacks: SchedulerCallbacks): Promise<ProcessState[]> {
+export async function runScheduler(sources: (string | ProcessInput)[], mode: SchedulerMode, options: SchedulerOptions, callbacks: SchedulerCallbacks): Promise<ProcessState[]> {
   assert(SCHEDULER_MODES.includes(mode), `Unknown scheduler mode '${mode}'`);
   assert(Number.isInteger(options.quantum) && options.quantum >= MIN_QUANTUM && options.quantum <= MAX_QUANTUM, `Quantum must be between ${MIN_QUANTUM} and ${MAX_QUANTUM}`);
   for (const [name, value] of [['blocking duration', options.blockingDuration], ['preemption duration', options.preemptionDuration]] as const) {
     assert(Number.isInteger(value) && value >= MIN_EVENT_DURATION && value <= MAX_EVENT_DURATION, `${name} must be between ${MIN_EVENT_DURATION} and ${MAX_EVENT_DURATION}`);
   }
-  const queue = sources.map((source, id) => createProcess(assemble(source), id));
+  const queue = sources.map((entry, id) => {
+    const input = typeof entry === "string" ? { source: entry } : entry;
+    const priority = input.priority ?? 0;
+    const deadline = input.deadline ?? Infinity;
+    assert(Number.isFinite(priority), `Invalid priority '${priority}' for process ${id}`);
+    assert(!Number.isNaN(deadline) && deadline >= 0, `Invalid deadline '${deadline}' for process ${id}`);
+    return createProcess(assemble(input.source), id, priority, deadline);
+  });
   return processScheduler(queue, mode, options, callbacks);
 }

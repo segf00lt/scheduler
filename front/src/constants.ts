@@ -57,12 +57,17 @@ const MODE_PRESENTATION: Record<SchedulerMode, Omit<ModeInfo, 'id' | 'preemptive
   priority: {
     label: 'Prioridade',
     title: 'Prioridade',
-    note: 'O back-end atual inicia todos os processos com prioridade 0, então este modo se comporta como Round Robin.',
+    note: 'Preemptivo por quantum. Ordena a fila pela menor prioridade numérica (0 é mais importante).',
+  },
+  edf: {
+    label: 'EDF',
+    title: 'EDF ',
+    note: 'Preemptivo por quantum. Ordena a fila pelo menor deadline (prazo em ticks); processos sem deadline ficam no fim.',
   },
   custom: {
     label: 'Custom',
-    title: 'Custom',
-    note: 'Sem regra própria no back-end: a fila fica na ordem de chegada, como no FIFO.',
+    title: 'Custom (EDF com prioridade)',
+    note: 'Preemptivo por quantum. No regime normal (timeLeft > 0), ordena por score = timeLeft + 10 × prioridade (sem deadline vai ao fim por prioridade). Quando timeLeft <= 0, fura a fila ignorando a prioridade (mais atrasado primeiro).',
   },
 };
 

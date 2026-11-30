@@ -8,8 +8,8 @@ import type { ProgramInfo, RunResult, SchedulerEvent, SchedulerMode } from './ty
 
 // Os dois primeiros exemplos vêm carregados. São os mesmos arquivos de tests/ do back-end.
 const INITIAL_PROCESSES: ProcessDraft[] = [
-  { example: 'fibonacci', source: '' },
-  { example: 'test2', source: '' },
+  { example: 'fibonacci', source: '', priority: 0, deadline: null },
+  { example: 'test2', source: '', priority: 0, deadline: null },
 ];
 
 export default function App() {
@@ -58,7 +58,11 @@ export default function App() {
         quantum,
         blockingDuration,
         preemptionDuration,
-        processes: processes.map((draft) => ({ source: draft.source })),
+        processes: processes.map((draft) => ({
+          source: draft.source,
+          priority: Number.isFinite(draft.priority) ? draft.priority : 0,
+          deadline: draft.deadline !== null && Number.isFinite(draft.deadline) ? draft.deadline : null,
+        })),
       });
       setRunId(id);
       while (true) {

@@ -6,6 +6,8 @@ export interface ProcessDraft {
   // Exemplo de onde veio o código (id de tests/*.asm), ou null se o usuário editou/escreveu.
   example: string | null;
   source: string;
+  priority: number;
+  deadline: number | null;
 }
 
 interface Props {
@@ -33,7 +35,7 @@ export function ProcessEditor(props: Props) {
 
   const addProcess = () => {
     if (processes.length >= MAX_PROCESSES) return;
-    onProcessesChange([...processes, { example: null, source: NEW_PROCESS_SOURCE }]);
+    onProcessesChange([...processes, { example: null, source: NEW_PROCESS_SOURCE, priority: 0, deadline: null }]);
     props.onActiveChange(processes.length);
   };
 
@@ -115,6 +117,44 @@ export function ProcessEditor(props: Props) {
         </select>
       </div>
 
+      <div className="field-grid">
+        <div className="field-row">
+          <label htmlFor="process-priority" className="field-label">
+            Prioridade (menor = maior)
+          </label>
+          <input
+            id="process-priority"
+            type="number"
+            step={1}
+            className="text-input"
+            value={active && Number.isFinite(active.priority) ? active.priority : 0}
+            onChange={(e) => {
+              const raw = e.target.value.trim();
+              updateActive({ priority: raw === '' ? 0 : Number(raw) });
+            }}
+          />
+        </div>
+
+        <div className="field-row">
+          <label htmlFor="process-deadline" className="field-label">
+            Deadline (ticks, opcional)
+          </label>
+          <input
+            id="process-deadline"
+            type="number"
+            min={0}
+            step={1}
+            className="text-input"
+            placeholder="Sem prazo (∞)"
+            value={active?.deadline === null || active?.deadline === undefined ? '' : active.deadline}
+            onChange={(e) => {
+              const raw = e.target.value.trim();
+              updateActive({ deadline: raw === '' ? null : Number(raw) });
+            }}
+          />
+        </div>
+      </div>
+
       <p className="hint mode-note">{props.modeNote}</p>
 
       <div className="code-box" style={{ borderColor: activeColor }}>
@@ -140,10 +180,11 @@ export function ProcessEditor(props: Props) {
       />
 
       <details className="notice">
-        <summary>Por que não há prioridade, chegada ou duração?</summary>
+        <summary>Como funcionam chegada, duração, prioridade e deadline?</summary>
         <p className="hint">
-          O back-end lê só os arquivos assembly. Todos os processos chegam juntos (instante 0), entram com prioridade 0 e
-          a duração é o próprio programa. O quantum você escolhe no topo (padrão 6).
+          Todos os processos chegam juntos (instante 0) e a duração é o próprio programa assembly. Você pode definir
+          prioridade (padrão 0, menor valor = mais importante) e deadline opcional em ticks por processo; o quantum fica
+          no topo (padrão 6).
         </p>
       </details>
     </div>
