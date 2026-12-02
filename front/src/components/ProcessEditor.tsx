@@ -126,11 +126,12 @@ export function ProcessEditor(props: Props) {
             id="process-priority"
             type="number"
             step={1}
+            placeholder="0"
             className="text-input"
-            value={active && Number.isFinite(active.priority) ? active.priority : 0}
-            onChange={(e) => {
-              const raw = e.target.value.trim();
-              updateActive({ priority: raw === '' ? 0 : Number(raw) });
+            value={!active || Number.isNaN(active.priority) ? '' : active.priority}
+            onChange={(e) => updateActive({ priority: e.target.valueAsNumber })}
+            onBlur={() => {
+              if (active && !Number.isFinite(active.priority)) updateActive({ priority: 0 });
             }}
           />
         </div>

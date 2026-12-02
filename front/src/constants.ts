@@ -65,9 +65,9 @@ const MODE_PRESENTATION: Record<SchedulerMode, Omit<ModeInfo, 'id' | 'preemptive
     note: 'Preemptivo por quantum. Ordena a fila pelo menor deadline (prazo em ticks); processos sem deadline ficam no fim.',
   },
   custom: {
-    label: 'Custom',
-    title: 'Custom (EDF com prioridade)',
-    note: 'Preemptivo por quantum. No regime normal (timeLeft > 0), ordena por score = timeLeft + 10 × prioridade (sem deadline vai ao fim por prioridade). Quando timeLeft <= 0, fura a fila ignorando a prioridade (mais atrasado primeiro).',
+    label: 'EDF com Prioridade',
+    title: 'EDF com Prioridade',
+    note: 'Preemptivo por quantum. Combina prazo restante (deadline - tick) e prioridade ponderada (W = 10), dando prioridade máxima a processos com prazo esgotado; processos sem deadline ficam no fim por prioridade.',
   },
 };
 

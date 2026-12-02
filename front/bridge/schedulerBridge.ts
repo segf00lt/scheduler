@@ -80,7 +80,7 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
 
     const rawDeadline = record?.deadline;
     let deadline: number | null = null;
-    if (rawDeadline !== undefined && rawDeadline !== null) {
+    if (rawDeadline !== undefined && rawDeadline !== null && rawDeadline !== '') {
       if (typeof rawDeadline !== 'number' || Number.isNaN(rawDeadline) || rawDeadline < 0) {
         return { ok: false, message: 'O deadline de cada processo deve ser um número maior ou igual a 0, ou vazio.' };
       }
