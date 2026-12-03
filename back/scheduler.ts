@@ -270,12 +270,13 @@ function sortQueue(queue: ProcessState[], mode: SchedulerMode, currentTick = 0):
   }
 }
 
+// NOTE jfd: These callbacks are for plugging the scheduler code in to the cli or the web ui
 export interface SchedulerCallbacks {
-  input: (process: number, register: number) => Promise<string>;
-  output: (text: string) => void;
-  tick?: (tick: TickInfo) => void;
-  event?: (event: SchedulerEvent) => void;
-  maxInstructions?: number;
+  input: (process: number, register: number) => Promise<string>; // get input
+  output: (text: string) => void; // send output (print)
+  tick?: (tick: TickInfo) => void; // sends cpu ticks to the web ui
+  event?: (event: SchedulerEvent) => void; // sends events to the ui like preemption, exit or syscalls
+  maxInstructions?: number; // ???
 }
 
 export function hasInstructions(source: string): boolean {
@@ -485,18 +486,25 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
   const ignoreQuantum = !isPreemptiveMode(mode);
   const clock = { tick: 0, instructions: 0 };
   let eventOrder = 0;
+
+  // NOTE jfd: This sends an event to the event callback that get's passed in by the cli or the web ui bridge
   const emitEvent = (event: Omit<SchedulerEvent, 'order'>): SchedulerEvent => {
     const orderedEvent = { order: ++eventOrder, ...event };
     callbacks.event?.(orderedEvent);
     return orderedEvent;
   };
+
+  // NOTE jfd: Create an event that will have a duration, which will appear on the gantt chart, according to the options set by the user
   const createTimedEvent = (
     kind: 'input' | 'print' | 'preempt',
     process: ProcessState,
     value: string | null,
     register: number | null,
   ): SchedulerEvent => {
+
+    // NOTE jfd: Options set by the user
     const duration = isBlockingEvent(kind) ? options.blockingDuration : options.preemptionDuration;
+
     return emitEvent({
       kind,
       process: process.id,
@@ -506,6 +514,8 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
       duration,
     });
   };
+
+  // NOTE jfd: Add pending processes to queue as they arrive
   const admitArrivals = (): void => {
     while(pendingQueue.length > 0 && pendingQueue[0].arrivalTime <= clock.tick) {
       const proc = pendingQueue.shift()!;
@@ -513,12 +523,18 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
       currentQueue.push(proc);
     }
   };
+
+  // NOTE codex: If all current processes have finished and the next one arrives at tick 5 while the clock is at tick 2,
+  // the scheduler reports idle ticks 2, 3, and 4, then resumes at tick 5. 
+  // This keeps the simulated timeline and any tick-based output aligned with process arrival times
   const advanceIdleUntil = (targetTick: number): void => {
     while(clock.tick < targetTick) {
       callbacks.tick?.({ tick: clock.tick, process: -1, kind: 'idle', event: null, opcode: null });
       clock.tick++;
     }
   };
+
+  // NOTE jfd: Send cpu ticks to the ui while a blocking event (syscall) or a preemption/context switch is taking place
   const advanceEventDuration = (event: SchedulerEvent): void => {
     const kind: SchedulerTickKind = isBlockingEvent(event) ? 'blocking' : 'preemption';
     for (let i = 0; i < event.duration; i++) {
@@ -531,6 +547,9 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
   admitArrivals();
 
   if(mode === "priority" || mode === "edf" || mode === "cfs") {
+    // NOTE jfd: Handle the algorithms that must check if a more urgent process has arrived after each cpu instruction cycle.
+    // It does this by passing an afterTick() callback to processRunStep() which will admitArrivals() after each instruction executes.
+
     // Modos discretos sem quantum fixo (`priority`, `edf`, `cfs`): executam 1 u.t. por passo e só cedem a CPU
     // quando outro processo pronto se torna ESTRITAMENTE mais urgente (empate não causa troca de contexto).
     const flushExited = (): void => {
@@ -581,72 +600,76 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
         currentQueue.push(p);
       }
     }
-  }
+  } else {
+    // NOTE jfd: This block handles the ordinary scheduling algorithms like fifo, sjf, strf, round_robin and custom
 
-  while(mode !== "priority" && mode !== "edf" && mode !== "cfs" && (currentQueue.length > 0 || pendingQueue.length > 0)) {
-    admitArrivals();
-    if(currentQueue.length === 0) {
-      // Nada pronto nem bloqueado: emite ticks 'idle' até a próxima chegada.
-      advanceIdleUntil(pendingQueue[0].arrivalTime);
-      continue;
-    }
+    while (currentQueue.length > 0 || pendingQueue.length > 0) {
+      admitArrivals();
 
-    sortQueue(currentQueue, mode, clock.tick);
-
-    // Snapshot da rodada: no round_robin quem chega durante ela entra direto em `nextQueue`, na ordem real de
-    // enfileiramento (antes do processo que está rodando, que só é reenfileirado ao fim do turno).
-    // Nos demais modos fica em `currentQueue` e entra na rodada seguinte.
-    const round = currentQueue;
-    const nextQueue: ProcessState[] = [];
-    currentQueue = mode === "round_robin" ? nextQueue : [];
-
-    // Snapshot means each process in this round receives one turn.
-    for(let i = 0; i < round.length; i++) {
-
-      let p = round[i];
-      
-      if(p.status === "exit") {
-        p.completionTime ??= clock.tick;
-        callbacks.output(`process ${p.id} exitedQueue...\n`);
-        emitEvent({ kind: 'exit', process: p.id, value: null, register: null, tick: clock.tick, duration: 0 });
-        exitedQueue.push(p);
+      if (currentQueue.length === 0) {
+        // Nada pronto nem bloqueado: emite ticks 'idle' até a próxima chegada.
+        advanceIdleUntil(pendingQueue[0].arrivalTime);
         continue;
       }
 
-      processRunStep(p, ignoreQuantum, options, callbacks, clock, createTimedEvent, advanceEventDuration);
-      admitArrivals();
+      sortQueue(currentQueue, mode, clock.tick);
 
-      if((p.status as ProcessStatus) === "exit") {
-        p.completionTime = clock.tick;
-        callbacks.output(`process ${p.id} exitedQueue...\n`);
-        emitEvent({ kind: 'exit', process: p.id, value: null, register: null, tick: clock.tick, duration: 0 });
-        exitedQueue.push(p);
-      } else if((p.status as ProcessStatus) === "block") {
-        blockedQueue.push(p);
+      // Snapshot da rodada: no round_robin quem chega durante ela entra direto em `nextQueue`, na ordem real de
+      // enfileiramento (antes do processo que está rodando, que só é reenfileirado ao fim do turno).
+      // Nos demais modos fica em `currentQueue` e entra na rodada seguinte.
+      const round = currentQueue;
+      const nextQueue: ProcessState[] = [];
+      currentQueue = mode === "round_robin" ? nextQueue : [];
 
-        // NOTE jfd 19/11/26:
-        // If the scheduling mode is not preemptive then we don't want to have the other process get in front of the one that was blocked on a syscall.
-        // So in order to do that we do this very nasty hack :D
-        if(!isPreemptiveMode(mode)) {
-          await syscallHandler(blockedQueue, nextQueue, callbacks, createTimedEvent, advanceEventDuration);
-          nextQueue.push(...round.slice(i+1));
-          blockedQueue = [];
-          break;
+      // Snapshot means each process in this round receives one turn.
+      for (let i = 0; i < round.length; i++) {
+
+        let p = round[i];
+
+        if (p.status === "exit") {
+          p.completionTime ??= clock.tick;
+          callbacks.output(`process ${p.id} exitedQueue...\n`);
+          emitEvent({ kind: 'exit', process: p.id, value: null, register: null, tick: clock.tick, duration: 0 });
+          exitedQueue.push(p);
+          continue;
         }
 
-      } else {
-        // The C implementation treats BLOCK as ready again after the operation.
-        p.status = "run";
-        nextQueue.push(p);
+        processRunStep(p, ignoreQuantum, options, callbacks, clock, createTimedEvent, advanceEventDuration);
+        admitArrivals();
+
+        if ((p.status as ProcessStatus) === "exit") {
+          p.completionTime = clock.tick;
+          callbacks.output(`process ${p.id} exitedQueue...\n`);
+          emitEvent({ kind: 'exit', process: p.id, value: null, register: null, tick: clock.tick, duration: 0 });
+          exitedQueue.push(p);
+        } else if ((p.status as ProcessStatus) === "block") {
+          blockedQueue.push(p);
+
+          // NOTE jfd 19/11/26:
+          // If the scheduling mode is not preemptive then we don't want to have the other process get in front of the one that was blocked on a syscall.
+          // So in order to do that we do this very nasty hack :D
+          if (!isPreemptiveMode(mode)) {
+            await syscallHandler(blockedQueue, nextQueue, callbacks, createTimedEvent, advanceEventDuration);
+            nextQueue.push(...round.slice(i + 1));
+            blockedQueue = [];
+            break;
+          }
+
+        } else {
+          // The C implementation treats BLOCK as ready again after the operation.
+          p.status = "run";
+          nextQueue.push(p);
+        }
+
       }
 
+      await syscallHandler(blockedQueue, nextQueue, callbacks, createTimedEvent, advanceEventDuration);
+      blockedQueue = [];
+
+      // Nos demais modos, quem já estava na fila vem antes de quem chegou durante a rodada.
+      currentQueue = mode === "round_robin" ? nextQueue : [...nextQueue, ...currentQueue];
+
     }
-
-    await syscallHandler(blockedQueue, nextQueue, callbacks, createTimedEvent, advanceEventDuration);
-    blockedQueue = [];
-
-    // Nos demais modos, quem já estava na fila vem antes de quem chegou durante a rodada.
-    currentQueue = mode === "round_robin" ? nextQueue : [...nextQueue, ...currentQueue];
 
   }
 
