@@ -106,8 +106,8 @@ async function main(argv: string[]): Promise<number> {
         events.push(event);
       },
     });
-    const summary = buildRunSummary(exited, ticks, events);
-    process.stdout.write(formatSummaryReport(summary.processes, summary.metrics));
+    const summary = buildRunSummary(exited, ticks, events, mode);
+    process.stdout.write(formatSummaryReport(summary.processes, summary.metrics, mode));
     return 0;
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

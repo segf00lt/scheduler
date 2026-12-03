@@ -10,7 +10,7 @@ import {
 } from './policies.js';
 
 export { CUSTOM_PRIORITY_WEIGHT };
-export { buildRunSummary } from './metrics.js';
+export { buildRunSummary, isDeadlineMode, isPriorityMode } from './metrics.js';
 
 export const SCHEDULER_MODES = ["fifo", "round_robin", "sjf", "strf", "priority", "edf", "cfs", "custom"] as const;
 export const DEFAULT_QUANTUM = 6;
@@ -767,15 +767,16 @@ export async function runScheduler(sources: (string | ProcessInput)[], mode: Sch
 
     // `custom` mantém prioridade livre (padrão 0); nos demais modos 1 = maior prioridade (inteiro >= 1).
     const priority = input.priority ?? (mode === "custom" ? 0 : 1);
-    const deadline = input.deadline ?? Infinity;
+    const rawDeadline = input.deadline ?? Infinity;
     const arrivalTime = input.arrivalTime ?? 0;
     if(mode === "custom") assert(Number.isFinite(priority), `Invalid priority '${priority}' for process ${id}`);
     else assert(Number.isInteger(priority) && priority >= 1, `Invalid priority '${priority}' for process ${id}`);
-    assert(!Number.isNaN(deadline) && deadline >= 0, `Invalid deadline '${deadline}' for process ${id}`);
+    assert(!Number.isNaN(rawDeadline) && rawDeadline >= 0, `Invalid deadline '${rawDeadline}' for process ${id}`);
     assert(Number.isInteger(arrivalTime) && arrivalTime >= 0, `Invalid arrivalTime '${arrivalTime}' for process ${id}`);
+    const effectiveDeadline = Number.isFinite(rawDeadline) ? arrivalTime + rawDeadline : Infinity;
 
     const program = hasSource ? assemble(input.source!) : createSyntheticProgram(input.executionTime!);
-    return createProcess(program, id, priority, deadline, arrivalTime, label);
+    return createProcess(program, id, priority, effectiveDeadline, arrivalTime, label);
   });
   return processScheduler(queue, mode, options, callbacks);
 }

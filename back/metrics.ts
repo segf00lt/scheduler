@@ -1,10 +1,20 @@
-import type { GlobalMetrics, ProcessState, ProcessSummary, SchedulerEvent, TickInfo } from './scheduler.js';
+import type { GlobalMetrics, ProcessState, ProcessSummary, SchedulerEvent, SchedulerMode, TickInfo } from './scheduler.js';
+
+export function isDeadlineMode(mode?: SchedulerMode): boolean {
+  return mode === 'edf' || mode === 'custom';
+}
+
+export function isPriorityMode(mode?: SchedulerMode): boolean {
+  return mode === 'priority' || mode === 'cfs' || mode === 'custom';
+}
 
 export function buildRunSummary(
   processes: ProcessState[],
   ticks: TickInfo[],
   events: SchedulerEvent[],
+  mode?: SchedulerMode,
 ): { processes: ProcessSummary[]; metrics: GlobalMetrics } {
+  const deadlineEnabled = mode === undefined ? true : isDeadlineMode(mode);
   const exits = events.filter((event) => event.kind === 'exit');
   const completedOrder = processes.filter((p) => p.completionTime !== null);
   const sorted = [...processes].sort((a, b) => a.id - b.id);
@@ -15,13 +25,14 @@ export function buildRunSummary(
     const fallbackIdx = completedOrder.findIndex((item) => item.id === p.id);
     const exitOrder = exitIdx >= 0 ? exitIdx + 1 : fallbackIdx >= 0 ? fallbackIdx + 1 : null;
 
-    const deadline = Number.isFinite(p.deadline) ? p.deadline : null;
+    const deadline = deadlineEnabled && Number.isFinite(p.deadline) ? p.deadline : null;
     const completionTime = p.completionTime;
     const turnaroundTime = completionTime !== null ? completionTime - p.arrivalTime : null;
     const waitingTime = turnaroundTime !== null ? turnaroundTime - p.executedTicks : null;
-    const missedDeadline =
-      completionTime !== null && Number.isFinite(p.deadline) ? completionTime > p.deadline : null;
-    const deadlineOk = missedDeadline !== null ? !missedDeadline : null;
+    const missedDeadline = deadlineEnabled
+      ? (completionTime !== null && Number.isFinite(p.deadline) ? completionTime > p.deadline : null)
+      : false;
+    const deadlineOk = deadlineEnabled && missedDeadline !== null ? !missedDeadline : null;
 
     return {
       id: p.id,
