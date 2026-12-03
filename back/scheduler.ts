@@ -1,6 +1,18 @@
 
-export const SCHEDULER_MODES = ["fifo", "round_robin", "sjf", "strf", "priority", "edf", "custom"] as const;
-export const CUSTOM_PRIORITY_WEIGHT = 10;
+import {
+  cfsWeight,
+  compareCfs,
+  compareCustom,
+  compareEdf,
+  comparePriority,
+  CUSTOM_PRIORITY_WEIGHT,
+  shouldPreemptDiscrete,
+} from './policies.js';
+
+export { CUSTOM_PRIORITY_WEIGHT };
+export { buildRunSummary } from './metrics.js';
+
+export const SCHEDULER_MODES = ["fifo", "round_robin", "sjf", "strf", "priority", "edf", "cfs", "custom"] as const;
 export const DEFAULT_QUANTUM = 6;
 export const MIN_QUANTUM = 1;
 export const MAX_QUANTUM = 20;
@@ -33,9 +45,12 @@ export interface SchedulerOptions {
 }
 
 export interface ProcessInput {
-  source: string;
+  label?: string;
+  source?: string;
+  executionTime?: number;
   priority?: number;
   deadline?: number | null;
+  arrivalTime?: number;
 }
 
 export interface RunRequest extends SchedulerOptions {
@@ -63,7 +78,7 @@ export interface SchedulerEvent {
   duration: number;
 }
 
-export type SchedulerTickKind = 'instruction' | 'blocking' | 'preemption';
+export type SchedulerTickKind = 'instruction' | 'blocking' | 'preemption' | 'idle';
 
 export interface TickInfo {
   tick: number;
@@ -75,15 +90,34 @@ export interface TickInfo {
 
 export interface ProcessSummary {
   id: number;
+  label?: string;
+  arrivalTime?: number;
+  executionTime?: number;
   priority: number;
   deadline: number | null;
+  startTime?: number | null;
+  startTimes?: number[];
+  completionTime?: number | null;
+  waitingTime?: number | null;
   missedDeadline: boolean | null;
+  deadlineOk?: boolean | null;
   prints: string[];
   requestedInput: number;
   preemptions: number;
   exitOrder: number | null;
   averageQuantum: number | null;
   turnaroundTime: number | null;
+}
+
+export interface GlobalMetrics {
+  totalTime: number;
+  averageTurnaround: number;
+  averageWaitingTime: number;
+  throughput: number;
+  totalPreemptions: number;
+  idleTicks: number;
+  overheadTicks: number;
+  cpuIdlePercent: number;
 }
 
 export type RunStatus = 'ok' | 'error' | 'missing_input' | 'timeout' | 'invalid';
@@ -100,6 +134,7 @@ export interface RunResult {
   ticks: TickInfo[];
   events: SchedulerEvent[];
   processes: ProcessSummary[];
+  metrics?: GlobalMetrics;
 }
 
 export type Opcode =
@@ -128,8 +163,10 @@ export type ProcessStatus = "run" | "block" | "exit";
 
 export interface ProcessState {
   id: number;
+  label: string;
   priority: number;
   deadline: number;
+  arrivalTime: number;
   instructions: Instruction[];
   pc: number;
   registers: bigint[];
@@ -138,8 +175,12 @@ export interface ProcessState {
   status: ProcessStatus;
   curSyscall: Syscall;
   syscallReg: number; // registrador usado pelo input/print (o `ra` da instrução)
+  startTime: number | null;
+  startTimes: number[];
   lastTick: number | null;
   completionTime: number | null;
+  executedTicks: number;
+  vruntime: number;
   quantumUsedThisRun: number;
   avgQuantumUsed: number;
 }
@@ -158,7 +199,7 @@ function exponentialMovingAverage(previous: number, sample: number, alpha = 0.12
 }
 
 export function isPreemptiveMode(mode: SchedulerMode): boolean {
-  return mode === "strf" || mode === "round_robin" || mode === "priority" || mode === "edf" || mode === "custom";
+  return mode === "strf" || mode === "round_robin" || mode === "priority" || mode === "edf" || mode === "cfs" || mode === "custom";
 }
 
 export function isBlockingEvent(event: SchedulerEvent | SchedulerEventKind | null | undefined): boolean {
@@ -166,16 +207,33 @@ export function isBlockingEvent(event: SchedulerEvent | SchedulerEventKind | nul
   return kind === 'input' || kind === 'print';
 }
 
-function createProcess(program: Program, id: number, priority = 0, deadline = Infinity): ProcessState {
+function createProcess(
+  program: Program,
+  id: number,
+  priority = 0,
+  deadline = Infinity,
+  arrivalTime = 0,
+  label = `P${id}`,
+): ProcessState {
   assert(program.instructions.length > 0, "Cannot create a process from an empty program");
   return {
-    id, priority, deadline, instructions: program.instructions, pc: 0,
+    id, label, priority, deadline, arrivalTime, instructions: program.instructions, pc: 0,
     registers: Array.from({ length: 256 }, () => 0n), memory: new Uint8Array(64 * 1024),
     maxPcValue: program.instructions.length - 1, status: "run",
     quantumUsedThisRun: 0, avgQuantumUsed: 0,
     curSyscall: "NONE", syscallReg: 0,
+    startTime: null,
+    startTimes: [],
     lastTick: null,
     completionTime: null,
+    executedTicks: 0,
+    vruntime: 0,
+  };
+}
+
+function createSyntheticProgram(executionTime: number): Program {
+  return {
+    instructions: Array.from({ length: executionTime }, (): Instruction => ({ opcode: "REGSETIMM", ra: 0, imm: 0 })),
   };
 }
 
@@ -188,29 +246,7 @@ function sortQueue(queue: ProcessState[], mode: SchedulerMode, currentTick = 0):
     case "fifo": case "round_robin":
     return;
     case "custom":
-    queue.sort((a, b) => {
-      const leftA = a.deadline - currentTick;
-      const leftB = b.deadline - currentTick;
-      const overdueA = leftA <= 0;
-      const overdueB = leftB <= 0;
-
-      // Regime de emergência (fura-fila): prazo zerado ou negativo tem prioridade absoluta
-      if(overdueA !== overdueB) return overdueA ? -1 : 1;
-      // Desempate entre atrasados: menor valor negativo primeiro (mais tempo atrasado)
-      if(overdueA && overdueB) return leftA === leftB ? 0 : leftA - leftB;
-
-      // Processos sem deadline (Infinity) ficam no fim da fila normal ordenados por prioridade
-      const infA = !Number.isFinite(leftA);
-      const infB = !Number.isFinite(leftB);
-      if(infA && infB) return a.priority - b.priority;
-      if(infA !== infB) return infA ? 1 : -1;
-
-      // Regime normal: score = timeLeft + (W * prioridade)
-      const scoreA = leftA + CUSTOM_PRIORITY_WEIGHT * a.priority;
-      const scoreB = leftB + CUSTOM_PRIORITY_WEIGHT * b.priority;
-      if(scoreA !== scoreB) return scoreA - scoreB;
-      return leftA - leftB;
-    });
+    queue.sort((a, b) => compareCustom(a, b, currentTick));
     return;
     case "sjf":
     queue.sort((a, b) => a.instructions.length - b.instructions.length);
@@ -219,10 +255,13 @@ function sortQueue(queue: ProcessState[], mode: SchedulerMode, currentTick = 0):
     queue.sort((a, b) => remainingInstructions(a) - remainingInstructions(b));
     return;
     case "priority":
-    queue.sort((a, b) => a.priority - b.priority);
+    queue.sort(comparePriority);
     return;
     case "edf":
-    queue.sort((a, b) => a.deadline === b.deadline ? 0 : a.deadline - b.deadline);
+    queue.sort(compareEdf);
+    return;
+    case "cfs":
+    queue.sort(compareCfs);
     return;
   }
 }
@@ -248,10 +287,13 @@ function processRunStep(
   clock: { tick: number; instructions: number },
   createTimedEvent: (kind: 'preempt', process: ProcessState, value: string | null, register: number | null) => SchedulerEvent,
   advanceEventDuration: (event: SchedulerEvent) => void,
+  // Chamado após cada instrução executada; retornar true cede a CPU (usado pelo modo `priority`).
+  afterTick?: () => boolean,
 ): number {
 
   let quantumRemaining = options.quantum;
   let used = 0;
+  let recordedStart = false;
   p.status = "run";
 
   while (p.pc >= 0 && p.pc <= p.maxPcValue && p.status === "run" && (ignoreQuantum || quantumRemaining > 0)) {
@@ -263,8 +305,14 @@ function processRunStep(
     const ra = inst.ra ?? 0, rb = inst.rb ?? 0, rc = inst.rc ?? 0, imm = inst.imm ?? 0;
 
     if(clock.instructions >= (callbacks.maxInstructions ?? MAX_INSTRUCTIONS)) throw new Error("Instruction limit exceeded; possible infinite loop.");
+    if(!recordedStart) {
+      p.startTime ??= clock.tick;
+      p.startTimes.push(clock.tick);
+      recordedStart = true;
+    }
     callbacks.tick?.({ tick: clock.tick, process: p.id, kind: 'instruction', event: null, opcode: inst.opcode });
     p.lastTick = clock.tick;
+    p.executedTicks++;
     clock.tick++;
     clock.instructions++;
 
@@ -362,6 +410,8 @@ function processRunStep(
       p.status = "exit";
     }
 
+    if(afterTick?.()) break;
+
   }
 
   // Preempção: a fatia (quantum) acabou sem bloquear nem terminar, então o processo perde a CPU.
@@ -423,7 +473,9 @@ async function syscallHandler(
 
 export async function processScheduler(initial: ProcessState[], mode: SchedulerMode, options: SchedulerOptions, callbacks: SchedulerCallbacks): Promise<ProcessState[]> {
 
-  let currentQueue: ProcessState[] = [...initial];
+  // Processos ainda não chegados, ordenados por (arrivalTime, id); `currentQueue` guarda só os que já chegaram.
+  const pendingQueue: ProcessState[] = [...initial].sort((a, b) => a.arrivalTime - b.arrivalTime || a.id - b.id);
+  let currentQueue: ProcessState[] = [];
   const exitedQueue: ProcessState[] = [];
   let blockedQueue: ProcessState[] = [];
   const ignoreQuantum = !isPreemptiveMode(mode);
@@ -450,23 +502,104 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
       duration,
     });
   };
+  const admitArrivals = (): void => {
+    while(pendingQueue.length > 0 && pendingQueue[0].arrivalTime <= clock.tick) {
+      const proc = pendingQueue.shift()!;
+      if(mode === "cfs") proc.vruntime = clock.tick;
+      currentQueue.push(proc);
+    }
+  };
+  const advanceIdleUntil = (targetTick: number): void => {
+    while(clock.tick < targetTick) {
+      callbacks.tick?.({ tick: clock.tick, process: -1, kind: 'idle', event: null, opcode: null });
+      clock.tick++;
+    }
+  };
   const advanceEventDuration = (event: SchedulerEvent): void => {
     const kind: SchedulerTickKind = isBlockingEvent(event) ? 'blocking' : 'preemption';
     for (let i = 0; i < event.duration; i++) {
       callbacks.tick?.({ tick: clock.tick, process: event.process, kind, event: event.kind, opcode: null });
       clock.tick++;
+      admitArrivals();
     }
   };
 
-  while(currentQueue.length > 0) {
+  admitArrivals();
+
+  if(mode === "priority" || mode === "edf" || mode === "cfs") {
+    // Modos discretos sem quantum fixo (`priority`, `edf`, `cfs`): executam 1 u.t. por passo e só cedem a CPU
+    // quando outro processo pronto se torna ESTRITAMENTE mais urgente (empate não causa troca de contexto).
+    const flushExited = (): void => {
+      currentQueue = currentQueue.filter((q) => {
+        if(q.status !== "exit") return true;
+        q.completionTime ??= clock.tick;
+        callbacks.output(`process ${q.id} exitedQueue...\n`);
+        emitEvent({ kind: 'exit', process: q.id, value: null, register: null, tick: clock.tick, duration: 0 });
+        exitedQueue.push(q);
+        return false;
+      });
+    };
+
+    while(currentQueue.length > 0 || pendingQueue.length > 0) {
+      admitArrivals();
+      flushExited();
+
+      if(currentQueue.length === 0) {
+        if(pendingQueue.length === 0) break;
+        // CPU ociosa: emite ticks 'idle' até a próxima chegada.
+        advanceIdleUntil(pendingQueue[0].arrivalTime);
+        continue;
+      }
+
+      sortQueue(currentQueue, mode, clock.tick);
+      const p = currentQueue.shift()!;
+
+      // quantum infinito: não há fatia fixa; a preempção ocorre exclusivamente via `afterTick`.
+      processRunStep(p, false, { ...options, quantum: Infinity }, callbacks, clock, createTimedEvent, advanceEventDuration, () => {
+        if(mode === "cfs") p.vruntime += cfsWeight(p.priority);
+        admitArrivals();
+        return currentQueue.some((q) => shouldPreemptDiscrete(mode, p, q));
+      });
+
+      if((p.status as ProcessStatus) === "exit") {
+        p.completionTime = clock.tick;
+        callbacks.output(`process ${p.id} exitedQueue...\n`);
+        emitEvent({ kind: 'exit', process: p.id, value: null, register: null, tick: clock.tick, duration: 0 });
+        exitedQueue.push(p);
+      } else if((p.status as ProcessStatus) === "block") {
+        // A syscall é resolvida na hora (a CPU fica livre durante o bloqueio); ao voltar, o processo
+        // disputa a CPU com todos os prontos, inclusive os que chegaram nesse intervalo.
+        await syscallHandler([p], currentQueue, callbacks, createTimedEvent, advanceEventDuration);
+      } else {
+        // Preemptado por um processo estritamente mais urgente (evento e sobrecarga já aplicados).
+        p.status = "run";
+        admitArrivals();
+        currentQueue.push(p);
+      }
+    }
+  }
+
+  while(mode !== "priority" && mode !== "edf" && mode !== "cfs" && (currentQueue.length > 0 || pendingQueue.length > 0)) {
+    admitArrivals();
+    if(currentQueue.length === 0) {
+      // Nada pronto nem bloqueado: emite ticks 'idle' até a próxima chegada.
+      advanceIdleUntil(pendingQueue[0].arrivalTime);
+      continue;
+    }
+
     sortQueue(currentQueue, mode, clock.tick);
 
+    // Snapshot da rodada: no round_robin quem chega durante ela entra direto em `nextQueue`, na ordem real de
+    // enfileiramento (antes do processo que está rodando, que só é reenfileirado ao fim do turno).
+    // Nos demais modos fica em `currentQueue` e entra na rodada seguinte.
+    const round = currentQueue;
     const nextQueue: ProcessState[] = [];
+    currentQueue = mode === "round_robin" ? nextQueue : [];
 
     // Snapshot means each process in this round receives one turn.
-    for(let i = 0; i < currentQueue.length; i++) {
+    for(let i = 0; i < round.length; i++) {
 
-      let p = currentQueue[i];
+      let p = round[i];
       
       if(p.status === "exit") {
         p.completionTime ??= clock.tick;
@@ -477,6 +610,7 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
       }
 
       processRunStep(p, ignoreQuantum, options, callbacks, clock, createTimedEvent, advanceEventDuration);
+      admitArrivals();
 
       if((p.status as ProcessStatus) === "exit") {
         p.completionTime = clock.tick;
@@ -491,8 +625,7 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
         // So in order to do that we do this very nasty hack :D
         if(!isPreemptiveMode(mode)) {
           await syscallHandler(blockedQueue, nextQueue, callbacks, createTimedEvent, advanceEventDuration);
-          nextQueue.push(...currentQueue.slice(i+1));
-          currentQueue = [];
+          nextQueue.push(...round.slice(i+1));
           blockedQueue = [];
           break;
         }
@@ -505,10 +638,11 @@ export async function processScheduler(initial: ProcessState[], mode: SchedulerM
 
     }
 
-    currentQueue = nextQueue;
-
-    await syscallHandler(blockedQueue, currentQueue, callbacks, createTimedEvent, advanceEventDuration);
+    await syscallHandler(blockedQueue, nextQueue, callbacks, createTimedEvent, advanceEventDuration);
     blockedQueue = [];
+
+    // Nos demais modos, quem já estava na fila vem antes de quem chegou durante a rodada.
+    currentQueue = mode === "round_robin" ? nextQueue : [...nextQueue, ...currentQueue];
 
   }
 
@@ -587,13 +721,34 @@ export async function runScheduler(sources: (string | ProcessInput)[], mode: Sch
   for (const [name, value] of [['blocking duration', options.blockingDuration], ['preemption duration', options.preemptionDuration]] as const) {
     assert(Number.isInteger(value) && value >= MIN_EVENT_DURATION && value <= MAX_EVENT_DURATION, `${name} must be between ${MIN_EVENT_DURATION} and ${MAX_EVENT_DURATION}`);
   }
+  const seenLabels = new Set<string>();
   const queue = sources.map((entry, id) => {
     const input = typeof entry === "string" ? { source: entry } : entry;
-    const priority = input.priority ?? 0;
+    let label = `P${id}`;
+    if(input.label !== undefined) {
+      assert(typeof input.label === "string" && input.label.trim().length > 0, `Invalid label '${input.label}' for process ${id}`);
+      label = input.label.trim();
+    }
+    assert(!seenLabels.has(label), `Duplicate process label '${label}'`);
+    seenLabels.add(label);
+
+    if(input.executionTime !== undefined) {
+      assert(Number.isInteger(input.executionTime) && input.executionTime >= 1, `Invalid executionTime '${input.executionTime}' for process ${id}`);
+    }
+    const hasSource = typeof input.source === "string" && input.source.trim().length > 0;
+    assert(hasSource || input.executionTime !== undefined, `Process ${id} must specify 'source' or 'executionTime'`);
+
+    // `custom` mantém prioridade livre (padrão 0); nos demais modos 1 = maior prioridade (inteiro >= 1).
+    const priority = input.priority ?? (mode === "custom" ? 0 : 1);
     const deadline = input.deadline ?? Infinity;
-    assert(Number.isFinite(priority), `Invalid priority '${priority}' for process ${id}`);
+    const arrivalTime = input.arrivalTime ?? 0;
+    if(mode === "custom") assert(Number.isFinite(priority), `Invalid priority '${priority}' for process ${id}`);
+    else assert(Number.isInteger(priority) && priority >= 1, `Invalid priority '${priority}' for process ${id}`);
     assert(!Number.isNaN(deadline) && deadline >= 0, `Invalid deadline '${deadline}' for process ${id}`);
-    return createProcess(assemble(input.source), id, priority, deadline);
+    assert(Number.isInteger(arrivalTime) && arrivalTime >= 0, `Invalid arrivalTime '${arrivalTime}' for process ${id}`);
+
+    const program = hasSource ? assemble(input.source!) : createSyntheticProgram(input.executionTime!);
+    return createProcess(program, id, priority, deadline, arrivalTime, label);
   });
   return processScheduler(queue, mode, options, callbacks);
 }
