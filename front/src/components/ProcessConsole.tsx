@@ -16,8 +16,8 @@ export function ProcessConsole({ process, events, waitingInput, running, onSubmi
     const rows: string[] = [];
     for (const event of events) {
       if (event.process !== process) continue;
-      if (event.kind === 'print') rows.push(`print r${event.register} = ${event.value}`);
-      if (event.kind === 'input') rows.push(`input r${event.register} =${event.value !== null ? ` ${event.value}` : ''}`);
+      if (event.kind === 'print') rows.push(`Saída (print r${event.register}) = ${event.value}`);
+      if (event.kind === 'input') rows.push(`Leitura (input r${event.register}) =${event.value !== null ? ` ${event.value}` : ' aguardando número'}`);
     }
     return rows;
   }, [process, events]);
@@ -39,21 +39,28 @@ export function ProcessConsole({ process, events, waitingInput, running, onSubmi
       <div className="section-head">
         <h3 className="section-title">Console · P{process}</h3>
         <span className={`console-status ${isWaiting ? 'is-waiting' : ''}`}>
-          {isWaiting ? 'aguardando entrada' : running ? 'executando' : 'parado'}
+          {isWaiting ? 'aguardando número' : running ? 'executando' : 'parado'}
         </span>
       </div>
       <pre className="process-console-output" aria-live="polite">
         {output.length ? output.join('\n') : 'A saída deste processo aparecerá aqui.'}
       </pre>
+      {isWaiting && (
+        <p className="hint">
+          O assembly executou <code>input r{waitingInput?.register}</code>: a simulação pausou para você digitar um número.
+          Ao enviar, esse valor será guardado em <code>r{waitingInput?.register}</code>. Por exemplo, o Fibonacci usa esse número
+          para saber quantos passos calcular.
+        </p>
+      )}
       <form className="process-console-form" onSubmit={submit}>
-        <label className="visually-hidden" htmlFor={`process-input-${process}`}>Entrada para P{process}</label>
+        <label className="visually-hidden" htmlFor={`process-input-${process}`}>Número pedido pelo processo P{process}</label>
         <input
           id={`process-input-${process}`}
           className="text-input"
           type="text"
           inputMode="numeric"
           autoComplete="off"
-          placeholder={isWaiting ? `Valor para r${waitingInput?.register}` : 'Aguardando pedido de input…'}
+          placeholder={isWaiting ? 'Digite um número inteiro' : 'O processo ainda não pediu um número'}
           value={value}
           onChange={(event) => setValue(event.target.value)}
           disabled={!isWaiting}

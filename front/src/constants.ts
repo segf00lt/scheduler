@@ -3,6 +3,7 @@ import {
   DEFAULT_QUANTUM,
   DEFAULT_PREEMPTION_DURATION,
   isPreemptiveMode,
+  usesQuantum,
   MAX_PROCESSES,
   MAX_EVENT_DURATION,
   MAX_QUANTUM,
@@ -29,11 +30,12 @@ export interface ModeInfo {
   label: string;
   title: string;
   preemptive: boolean;
+  quantumBased: boolean;
   note: string;
 }
 
 // Names and teaching notes are UI copy; mode membership and preemption behavior come from the backend.
-const MODE_PRESENTATION: Record<SchedulerMode, Omit<ModeInfo, 'id' | 'preemptive'>> = {
+const MODE_PRESENTATION: Record<SchedulerMode, Omit<ModeInfo, 'id' | 'preemptive' | 'quantumBased'>> = {
   fifo: {
     label: 'FIFO',
     title: 'FIFO (primeiro a chegar, primeiro a sair)',
@@ -57,17 +59,22 @@ const MODE_PRESENTATION: Record<SchedulerMode, Omit<ModeInfo, 'id' | 'preemptive
   priority: {
     label: 'Prioridade',
     title: 'Prioridade',
-    note: 'Preemptivo por quantum. Ordena a fila pela menor prioridade numérica (0 é mais importante).',
+    note: 'Preemptivo por prioridade: 1 é a maior prioridade. Uma tarefa mais urgente pode interromper a atual quando chega.',
+  },
+  cfs: {
+    label: 'CFS-Sim',
+    title: 'CFS-Sim (justiça por tempo virtual)',
+    note: 'Seleciona o processo com menor vruntime. A prioridade altera o peso do tempo virtual; o quantum fixo não é usado.',
   },
   edf: {
     label: 'EDF',
-    title: 'EDF ',
-    note: 'Preemptivo por quantum. Ordena a fila pelo menor deadline (prazo em ticks); processos sem deadline ficam no fim.',
+    title: 'EDF (menor deadline primeiro)',
+    note: 'Preemptivo pelo menor deadline absoluto. Uma tarefa com prazo mais cedo pode interromper a atual quando chega.',
   },
   custom: {
     label: 'EDF com Prioridade',
     title: 'EDF com Prioridade',
-    note: 'Preemptivo por quantum. Combina prazo restante (deadline - tick) e prioridade ponderada (W = 10), dando prioridade máxima a processos com prazo esgotado; processos sem deadline ficam no fim por prioridade.',
+    note: 'Usa quantum e combina prazo restante (deadline - instante) com prioridade ponderada (W = 10). Processos atrasados têm prioridade máxima.',
   },
 };
 
@@ -75,17 +82,20 @@ export const MODES: ModeInfo[] = SCHEDULER_MODES.map((id) => ({
   id,
   ...MODE_PRESENTATION[id],
   preemptive: isPreemptiveMode(id),
+  quantumBased: usesQuantum(id),
 }));
 
 // Paleta e cores de eventos são configurações visuais, não regras do escalonador.
 export const PROCESS_COLORS = ['#E8584F', '#2EB8A6', '#F2A93B', '#9B7BEA', '#4F9CF0', '#E26BA6'] as const;
 export const IDLE_COLOR = '#8A8F98';
+export const EXECUTION_COLOR = '#3DBE7A';
+export const DEADLINE_MISSED_COLOR = '#858A91';
 
 export const EVENT_META: Record<SchedulerEvent['kind'], { label: string; short: string; color: string; help: string }> = {
   preempt: {
     label: 'Perdeu a CPU',
     short: 'preempção',
-    color: '#FF8A4C',
+    color: '#E8584F',
     help: 'A fatia (quantum) acabou e o processo foi tirado da CPU. Ele volta para o fim da fila e ainda não terminou.',
   },
   input: {

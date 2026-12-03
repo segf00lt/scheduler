@@ -202,6 +202,10 @@ export function isPreemptiveMode(mode: SchedulerMode): boolean {
   return mode === "strf" || mode === "round_robin" || mode === "priority" || mode === "edf" || mode === "cfs" || mode === "custom";
 }
 
+export function usesQuantum(mode: SchedulerMode): boolean {
+  return mode === 'round_robin' || mode === 'strf' || mode === 'custom';
+}
+
 export function isBlockingEvent(event: SchedulerEvent | SchedulerEventKind | null | undefined): boolean {
   const kind = typeof event === 'string' ? event : event?.kind;
   return kind === 'input' || kind === 'print';
@@ -287,7 +291,7 @@ function processRunStep(
   clock: { tick: number; instructions: number },
   createTimedEvent: (kind: 'preempt', process: ProcessState, value: string | null, register: number | null) => SchedulerEvent,
   advanceEventDuration: (event: SchedulerEvent) => void,
-  // Chamado após cada instrução executada; retornar true cede a CPU (usado pelo modo `priority`).
+  // Chamado após cada instrução executada; retornar true cede a CPU nos modos discretos.
   afterTick?: () => boolean,
 ): number {
 

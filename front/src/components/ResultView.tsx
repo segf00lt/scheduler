@@ -9,6 +9,7 @@ interface Props {
   runError: string | null;
   busy: boolean;
   processCount: number;
+  waitingInput: { process: number; register: number } | null;
 }
 
 type Tab = 'timeline' | 'console' | 'summary';
@@ -26,7 +27,7 @@ const STATUS_TEXT: Record<Exclude<RunResult['status'], 'ok'>, string> = {
   invalid: 'Pedido inválido',
 };
 
-export function ResultView({ result, runError, busy, processCount }: Props) {
+export function ResultView({ result, runError, busy, processCount, waitingInput }: Props) {
   const [tab, setTab] = useState<Tab>('timeline');
 
   return (
@@ -54,6 +55,12 @@ export function ResultView({ result, runError, busy, processCount }: Props) {
           </div>
         )}
       </div>
+
+      {waitingInput && (
+        <div className="banner is-warn" role="status">
+          Simulação pausada: o programa P{waitingInput.process} executou a instrução <code>input r{waitingInput.register}</code> e espera um número. Digite-o no Console do processo, no painel à esquerda; ele será guardado em r{waitingInput.register}.
+        </div>
+      )}
 
       {runError && (
         <div className="banner is-error" role="alert">

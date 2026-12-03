@@ -1,6 +1,6 @@
 /* ==========================================================================
    Tokens. Tema escuro é o padrão (como na imagem de referência); o claro
-   é ativado pelo botão do topo, que define data-theme no .app.
+   é ativado pelo botão do topo, que define data-theme na raiz do documento.
    ========================================================================== */
 :root,
 :root[data-theme='dark'] {
@@ -60,6 +60,10 @@ body {
 }
 
 :root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='light'] body {
   color-scheme: light;
 }
 
@@ -191,31 +195,219 @@ p {
   white-space: nowrap;
 }
 
-.control-select {
-  background: transparent;
-  border: 0;
-  padding: 2px 4px;
-  font-weight: 600;
-  max-width: 100%;
-  cursor: pointer;
+.mode-control {
+  position: relative;
 }
 
-.control-select option {
+.mode-control.is-open {
+  z-index: 20;
+}
+
+.mode-select {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.mode-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: var(--panel);
   color: var(--text);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.mode-trigger:hover,
+.mode-trigger:focus-visible {
+  border-color: var(--accent);
+}
+
+.mode-trigger:focus,
+.mode-trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.mode-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mode-chevron {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-right: 1.5px solid var(--text-2);
+  border-bottom: 1.5px solid var(--text-2);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+.mode-chevron.is-open {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.mode-options {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(420px, calc(100vw - 32px));
+  max-height: min(360px, 70vh);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow), 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+
+.mode-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 0.86rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.mode-option:hover,
+.mode-option.is-active,
+.mode-option.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mode-option:focus,
+.mode-option:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.mode-option-check {
+  color: var(--accent);
+  font-weight: 800;
 }
 
 .control.is-disabled {
-  opacity: 0.5;
+  background: var(--panel);
+}
+
+.control.is-disabled .control-label,
+.control.is-disabled .control-number {
+  color: var(--text-2);
 }
 
 .control-number {
-  width: 64px;
-  background: transparent;
-  border: 0;
+  width: 48px;
+  min-height: 32px;
+  appearance: textfield;
+  -moz-appearance: textfield;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--panel);
+  color: var(--text);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  padding: 2px 4px;
+  text-align: center;
+  padding: 3px 4px;
+}
+
+.control-number::-webkit-inner-spin-button,
+.control-number::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.number-stepper {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.number-stepper:focus-within .control-number {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.control.is-disabled .number-stepper {
+  opacity: 1;
+}
+
+.stepper-buttons {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.stepper-button {
+  position: relative;
+  width: 23px;
+  min-height: 15px;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.stepper-button::before,
+.stepper-button::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 1px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+}
+
+.stepper-increase::after {
+  width: 1px;
+  height: 6px;
+}
+
+.stepper-button + .stepper-button {
+  border-top: 1px solid var(--line);
+}
+
+.stepper-button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.stepper-button:disabled {
+  color: var(--text);
+  opacity: 1;
+  background: var(--panel-2);
+  cursor: default;
 }
 
 .control-value {
@@ -436,6 +628,35 @@ p {
   flex-direction: column;
   gap: 6px;
   margin-top: 14px;
+}
+
+.field-help {
+  margin-top: 6px;
+}
+
+.field-help summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: 0.78rem;
+  text-decoration: underline;
+}
+
+.field-help p {
+  margin: 6px 0 0;
+}
+
+.mode-note-help {
+  margin-top: 14px;
+}
+
+.code-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.code-section .section-head {
+  margin-bottom: 8px;
 }
 
 .field-label {
@@ -727,6 +948,13 @@ p {
   border-radius: 3px;
 }
 
+.deadline-legend-marker {
+  width: 2px;
+  height: 14px;
+  background: currentColor;
+  margin: 0 5px;
+}
+
 /* Gantt por instante -------------------------------------------------------- */
 .gantt-scroll {
   overflow-x: auto;
@@ -979,11 +1207,10 @@ p {
   .control {
     width: 100%;
   }
-  .control-select {
-    flex: 1;
-    width: 100%;
-    min-width: 0;
-  }
+  .mode-control { align-items: center; }
+  .mode-select { width: 100%; }
+  .mode-options { white-space: normal; }
+  .mode-option { white-space: normal; }
   .topbar-actions {
     margin-left: 0;
     width: 100%;

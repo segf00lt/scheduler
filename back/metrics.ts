@@ -60,8 +60,9 @@ export function buildRunSummary(
   const throughput = totalTime > 0 ? completedCount / totalTime : 0;
   const totalPreemptions = events.filter((event) => event.kind === 'preempt').length;
   const idleTicks = ticks.filter((tick) => tick.kind === 'idle').length;
+  const blockingTicks = ticks.filter((tick) => tick.kind === 'blocking').length;
   const overheadTicks = ticks.filter((tick) => tick.kind === 'preemption').length;
-  const cpuIdlePercent = totalTime > 0 ? ((idleTicks + overheadTicks) / totalTime) * 100 : 0;
+  const cpuIdlePercent = totalTime > 0 ? ((idleTicks + blockingTicks + overheadTicks) / totalTime) * 100 : 0;
 
   return {
     processes: summaries,

@@ -5,25 +5,26 @@ interface Props {
   result: RunResult;
 }
 
-const fmtQuantum = (value: number) => value.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const fmtTurnaround = (value: number) => `${value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} instantes`;
 
 export function SummaryView({ result }: Props) {
   const { processes, events, mode, inputsUsed } = result;
   const modeInfo = MODES.find((m) => m.id === mode);
   const finished = processes.filter((p) => p.exitOrder !== null).length;
-  const completed = processes.filter((p) => p.turnaroundTime !== null);
-  const averageTurnaround = completed.length
-    ? completed.reduce((sum, process) => sum + (process.turnaroundTime ?? 0), 0) / completed.length
-    : null;
   const prints = events.filter((e) => e.kind === 'print').length;
   const withDeadline = processes.filter((p) => p.deadline !== null);
-  const metDeadline = withDeadline.filter((p) => p.missedDeadline === false).length;
+  const metDeadline = withDeadline.filter((p) => p.deadlineOk === true).length;
+  const metrics = result.metrics;
 
   const cards = [
     { label: 'Modo', value: modeInfo?.label ?? mode, help: modeInfo?.preemptive ? 'Preemptivo' : 'Não preemptivo' },
     { label: 'Terminaram', value: `${finished} de ${processes.length}`, help: 'Processos que chegaram ao fim.' },
-    { label: 'Turnaround médio', value: averageTurnaround === null ? '—' : fmtTurnaround(averageTurnaround), help: 'Tempo médio entre a chegada (t = 0) e o término.' },
+    { label: 'Tempo total', value: `${metrics?.totalTime ?? 0} instantes`, help: 'Do instante zero até o último tick simulado.' },
+    { label: 'Turnaround médio', value: metrics ? fmtTurnaround(metrics.averageTurnaround) : '—', help: 'Término menos instante de chegada.' },
+    { label: 'Espera média', value: metrics ? fmtTurnaround(metrics.averageWaitingTime) : '—', help: 'Turnaround menos tempo de CPU executado.' },
+    { label: 'Throughput', value: metrics?.throughput.toLocaleString('pt-BR', { maximumFractionDigits: 4 }) ?? '—', help: 'Processos concluídos por instante.' },
+    { label: 'CPU ociosa', value: metrics ? `${metrics.cpuIdlePercent.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%` : '—', help: 'Inclui espera de chegada, bloqueio e troca de contexto.' },
+    { label: 'Trocas de contexto', value: String(metrics?.totalPreemptions ?? 0), help: 'Total de preempções.' },
     ...(withDeadline.length > 0
       ? [{ label: 'Deadlines cumpridos', value: `${metDeadline} de ${withDeadline.length}`, help: 'Processos com prazo que terminaram até o deadline.' }]
       : []),
@@ -49,14 +50,16 @@ export function SummaryView({ result }: Props) {
           <thead>
             <tr>
               <th scope="col">Processo</th>
-              <th scope="col">Pediu entrada</th>
-              <th scope="col">Preempções</th>
-              <th scope="col">Prints (r0)</th>
-              <th scope="col">Ordem de término</th>
-              <th scope="col">Turnaround</th>
-              <th scope="col">Prioridade</th>
+              <th scope="col">Chegada</th>
+              <th scope="col">Execução</th>
               <th scope="col">Deadline</th>
-              <th scope="col">Quantum médio usado</th>
+              <th scope="col">Prioridade</th>
+              <th scope="col">Início(s)</th>
+              <th scope="col">Término</th>
+              <th scope="col">Espera</th>
+              <th scope="col">Turnaround</th>
+              <th scope="col">Deadline OK?</th>
+              <th scope="col">Preempções</th>
             </tr>
           </thead>
           <tbody>
@@ -68,41 +71,24 @@ export function SummaryView({ result }: Props) {
                     style={{ background: PROCESS_COLORS[stat.id] ?? PROCESS_COLORS[0] }}
                     aria-hidden="true"
                   />
-                  P{stat.id}
+                  {stat.label ?? `P${stat.id}`}
                 </th>
-                <td>{stat.requestedInput}</td>
-                <td>{stat.preemptions}</td>
-                <td>{stat.prints.length ? stat.prints.join(', ') : '—'}</td>
-                <td>{stat.exitOrder ?? '—'}</td>
-                <td>{stat.turnaroundTime === null ? '—' : fmtTurnaround(stat.turnaroundTime)}</td>
+                <td>{stat.arrivalTime ?? '—'}</td>
+                <td>{stat.executionTime ?? '—'}</td>
+                <td>{stat.deadline === null ? '—' : stat.deadline}</td>
                 <td>{stat.priority}</td>
-                <td>
-                  {stat.deadline === null ? (
-                    'Sem prazo (∞)'
-                  ) : (
-                    <span className="deadline-cell">
-                      <span>{fmtTurnaround(stat.deadline)}</span>
-                      {stat.missedDeadline !== null && (
-                        <span className={`deadline-pill ${stat.missedDeadline ? 'is-missed' : 'is-ok'}`}>
-                          {stat.missedDeadline ? 'Estourou' : 'Cumpriu'}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </td>
-                <td>
-                  {stat.averageQuantum === null || !modeInfo?.preemptive
-                    ? '—'
-                    : fmtQuantum(stat.averageQuantum)}
-                </td>
+                <td>{stat.startTimes?.join(', ') || '—'}</td>
+                <td>{stat.completionTime ?? '—'}</td>
+                <td>{stat.waitingTime ?? '—'}</td>
+                <td>{stat.turnaroundTime ?? '—'}</td>
+                <td>{stat.deadlineOk === null || stat.deadlineOk === undefined ? '—' : stat.deadlineOk ? 'Sim' : 'Não'}</td>
+                <td>{stat.preemptions}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {!modeInfo?.preemptive && (
-        <p className="hint">Quantum médio só é medido em modos preemptivos. Em {modeInfo?.label ?? mode}, o back-end não o calcula.</p>
-      )}
+      <p className="hint">Conclusão dos prazos usa o instante absoluto de término comparado ao deadline absoluto.</p>
     </div>
   );
 }

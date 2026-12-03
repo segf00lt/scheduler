@@ -8,8 +8,8 @@ import type { ProgramInfo, RunResult, SchedulerEvent, SchedulerMode } from './ty
 
 // Os dois primeiros exemplos vêm carregados. São os mesmos arquivos de tests/ do back-end.
 const INITIAL_PROCESSES: ProcessDraft[] = [
-  { example: 'fibonacci', source: '', priority: 0, deadline: null },
-  { example: 'test2', source: '', priority: 0, deadline: null },
+  { example: 'fibonacci', source: '', priority: 1, deadline: null, arrivalTime: 0, executionTime: null },
+  { example: 'test2', source: '', priority: 1, deadline: null, arrivalTime: 0, executionTime: null },
 ];
 
 export default function App() {
@@ -28,6 +28,10 @@ export default function App() {
   const [runError, setRunError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   useEffect(() => {
     fetchPrograms()
@@ -59,9 +63,12 @@ export default function App() {
         blockingDuration,
         preemptionDuration,
         processes: processes.map((draft) => ({
-          source: draft.source,
-          priority: Number.isFinite(draft.priority) ? draft.priority : 0,
+          ...(draft.executionTime !== null && Number.isInteger(draft.executionTime) && draft.executionTime > 0
+            ? { executionTime: draft.executionTime }
+            : { source: draft.source }),
+          priority: Number.isInteger(draft.priority) && draft.priority >= 1 ? draft.priority : 1,
           deadline: draft.deadline !== null && Number.isFinite(draft.deadline) ? draft.deadline : null,
+          arrivalTime: Number.isInteger(draft.arrivalTime) && draft.arrivalTime >= 0 ? draft.arrivalTime : 0,
         })),
       });
       setRunId(id);
@@ -109,6 +116,7 @@ export default function App() {
         onBlockingDurationChange={setBlockingDuration}
         onPreemptionDurationChange={setPreemptionDuration}
         preemptive={modeInfo.preemptive}
+        quantumBased={modeInfo.quantumBased}
         onThemeToggle={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
         onRun={handleRun}
       />
@@ -135,7 +143,7 @@ export default function App() {
         </aside>
 
         <section className="panel panel-right" aria-label="Resultado da simulação">
-          <ResultView result={result} runError={runError} busy={busy} processCount={processes.length} />
+          <ResultView result={result} runError={runError} busy={busy} processCount={processes.length} waitingInput={waitingInput} />
         </section>
       </main>
     </div>

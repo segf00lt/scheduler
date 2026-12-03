@@ -14,6 +14,8 @@ Vite serves the React frontend and the API bridge. The bridge imports the schedu
 
 The controls above the workspace set the simulated duration of blocking syscalls (`input` and `print`) and preemption/context switches. Durations range from 0 to 20 ticks and default to 1. The Gantt chart includes these event ticks; during a blocking event, the process is blocked and the CPU is shown as free.
 
+Each process can have an absolute arrival time and deadline, an integer priority (1 is highest), and either an assembly program or a synthetic CPU execution duration. The result view shows the Gantt chart, per-process arrival/execution/deadline/start/finish/wait/turnaround values, and global averages, throughput, CPU idle percentage, and preemptions.
+
 ## Debug frontend and backend together
 
 In VS Code, open **Run and Debug** and start **Frontend + backend: Vite and Chrome**. It launches Vite under the Node debugger, then opens Chrome when the server is ready. Set breakpoints in `back/scheduler.ts`, use the frontend to configure and run a process, and enter requested values in its console. The two `Backend CLI` profiles are available for debugging terminal runs.
@@ -24,7 +26,13 @@ In VS Code, open **Run and Debug** and start **Frontend + backend: Vite and Chro
 npm run scheduler -- round_robin tests/fibonacci.asm tests/test2.asm
 ```
 
-Supported modes: `fifo`, `round_robin`, `sjf`, `strf`, `priority`, and `custom`. Set `SCHEDULER_QUANTUM` to change the default quantum of 6; set `SCHEDULER_TRACE=1` to print each executed instruction.
+Supported modes: `fifo`, `round_robin`, `sjf`, `strf`, `priority`, `edf`, `cfs`, and `custom`. Set `SCHEDULER_QUANTUM` to change the default quantum of 6; set `SCHEDULER_TRACE=1` to print each executed instruction. CFS-Sim, EDF, and traditional priority scheduling use event-driven preemption and do not use a fixed quantum.
+
+For a process with a synthetic CPU duration, use `exec=N:deadline:priority:arrival` (deadline and trailing values are optional). For example:
+
+```sh
+npm run scheduler -- --alg cfs --sobrecarga 1 exec=5:8:2:0 exec=4:12:1:1
+```
 
 ## Code layout
 

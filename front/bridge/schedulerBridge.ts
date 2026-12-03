@@ -6,6 +6,7 @@ import type { Plugin } from 'vite';
 import {
   DEFAULT_BLOCKING_DURATION,
   DEFAULT_PREEMPTION_DURATION,
+  buildRunSummary,
   hasInstructions,
   MAX_INSTRUCTIONS,
   MAX_EVENT_DURATION,
@@ -42,7 +43,7 @@ interface Session {
   resolveInput: ((value: string) => void) | null;
   status: 'running' | 'done';
   result: RunResult | null;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 const sessions = new Map<string, Session>();
@@ -66,14 +67,27 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
   for (const item of data.processes) {
     const record = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : null;
     const source = record?.source;
-    if (typeof source !== 'string' || source.trim() === '') return { ok: false, message: 'Cada processo precisa de código assembly.' };
-    if (Buffer.byteLength(source, 'utf8') > MAX_SOURCE_BYTES) return { ok: false, message: 'Um dos programas é grande demais.' };
+    const rawExecutionTime = record?.executionTime;
+    const hasExecutionTime = rawExecutionTime !== undefined && rawExecutionTime !== null && rawExecutionTime !== '';
+    if (hasExecutionTime) {
+      if (typeof rawExecutionTime !== 'number' || !Number.isInteger(rawExecutionTime) || rawExecutionTime < 1 || rawExecutionTime > MAX_INSTRUCTIONS) {
+        return { ok: false, message: `A execução deve ser um inteiro entre 1 e ${MAX_INSTRUCTIONS}.` };
+      }
+    } else {
+      if (typeof source !== 'string' || source.trim() === '') return { ok: false, message: 'Informe o código assembly ou a duração de execução.' };
+      if (Buffer.byteLength(source, 'utf8') > MAX_SOURCE_BYTES) return { ok: false, message: 'Um dos programas é grande demais.' };
+    }
+
+    const arrivalTime = record?.arrivalTime ?? 0;
+    if (typeof arrivalTime !== 'number' || !Number.isInteger(arrivalTime) || arrivalTime < 0) {
+      return { ok: false, message: 'A chegada deve ser um inteiro maior ou igual a 0.' };
+    }
 
     const rawPriority = record?.priority;
-    let priority = 0;
+    let priority = data.mode === 'custom' ? 0 : 1;
     if (rawPriority !== undefined && rawPriority !== null) {
-      if (typeof rawPriority !== 'number' || !Number.isFinite(rawPriority)) {
-        return { ok: false, message: 'A prioridade de cada processo deve ser um número finito.' };
+      if (typeof rawPriority !== 'number' || (data.mode === 'custom' ? !Number.isFinite(rawPriority) : !Number.isInteger(rawPriority) || rawPriority < 1)) {
+        return { ok: false, message: data.mode === 'custom' ? 'A prioridade autoral deve ser finita.' : 'A prioridade deve ser um inteiro >= 1 (1 é a maior prioridade).' };
       }
       priority = rawPriority;
     }
@@ -81,13 +95,18 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
     const rawDeadline = record?.deadline;
     let deadline: number | null = null;
     if (rawDeadline !== undefined && rawDeadline !== null && rawDeadline !== '') {
-      if (typeof rawDeadline !== 'number' || Number.isNaN(rawDeadline) || rawDeadline < 0) {
-        return { ok: false, message: 'O deadline de cada processo deve ser um número maior ou igual a 0, ou vazio.' };
+      if (typeof rawDeadline !== 'number' || !Number.isInteger(rawDeadline) || rawDeadline < 0) {
+        return { ok: false, message: 'O deadline deve ser um instante inteiro >= 0, ou vazio.' };
       }
       deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
     }
 
-    processes.push({ source, priority, deadline });
+    processes.push({
+      ...(hasExecutionTime ? { executionTime: rawExecutionTime as number } : { source: source as string }),
+      priority,
+      deadline,
+      arrivalTime,
+    });
   }
   if (typeof data.quantum !== 'number' || !Number.isInteger(data.quantum) || data.quantum < MIN_QUANTUM || data.quantum > MAX_QUANTUM) {
     return { ok: false, message: `O quantum deve ser um inteiro entre ${MIN_QUANTUM} e ${MAX_QUANTUM}.` };
@@ -105,6 +124,7 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
 
 function makeResult(session: Session, finishedProcesses: ProcessState[] = [], error: unknown = null, timedOut = false): RunResult {
   const events = [...session.events];
+  const summary = buildRunSummary(finishedProcesses, session.ticks, events);
   const processes: ProcessSummary[] = session.request.processes.map((input, id) => {
     const processEvents = events.filter((event) => event.process === id);
     const exits = events.filter((event) => event.kind === 'exit');
@@ -113,14 +133,22 @@ function makeResult(session: Session, finishedProcesses: ProcessState[] = [], er
     const priority = state?.priority ?? input.priority ?? 0;
     const rawDeadline = state?.deadline ?? input.deadline ?? Infinity;
     const deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
-    const turnaroundTime = state?.completionTime ?? null;
-    const missedDeadline =
-      deadline !== null && turnaroundTime !== null ? turnaroundTime > deadline : null;
+    const computed = summary.processes.find((process) => process.id === id);
+    const turnaroundTime = computed?.turnaroundTime ?? null;
+    const missedDeadline = computed?.missedDeadline ?? null;
     return {
       id,
+      label: state?.label ?? input.label ?? `P${id}`,
+      arrivalTime: state?.arrivalTime ?? input.arrivalTime ?? 0,
+      executionTime: state?.executedTicks ?? input.executionTime ?? 0,
       priority,
       deadline,
       missedDeadline,
+      deadlineOk: computed?.deadlineOk ?? null,
+      startTime: state?.startTime ?? null,
+      startTimes: state?.startTimes ?? [],
+      completionTime: state?.completionTime ?? null,
+      waitingTime: computed?.waitingTime ?? null,
       prints: processEvents.filter((event) => event.kind === 'print').map((event) => event.value ?? ''),
       requestedInput: processEvents.filter((event) => event.kind === 'input').length,
       preemptions: processEvents.filter((event) => event.kind === 'preempt').length,
@@ -135,26 +163,34 @@ function makeResult(session: Session, finishedProcesses: ProcessState[] = [], er
     exitCode: error || timedOut ? 1 : 0,
     stdout: session.fullOutput, stderr: message ?? '',
     inputsUsed: [...session.inputsUsed], totalTicks: session.ticks.length, ticks: [...session.ticks], events, processes,
+    metrics: summary.metrics,
   };
 }
 
-function startSession(request: RunRequest): Session {
-  const session: Session = {
-    id: randomUUID(), request, fullOutput: '', ticks: [], events: [], inputsUsed: [], waitingInput: null,
-    resolveInput: null, status: 'running', result: null, timer: setTimeout(() => undefined, RUN_TIMEOUT_MS),
-  };
+function armRunTimeout(session: Session): void {
+  if (session.timer) clearTimeout(session.timer);
   session.timer = setTimeout(() => {
     session.resolveInput?.('');
     session.result = makeResult(session, [], new Error('Simulation timed out.'), true);
     session.status = 'done';
     session.waitingInput = null;
   }, RUN_TIMEOUT_MS);
+}
+
+function startSession(request: RunRequest): Session {
+  const session: Session = {
+    id: randomUUID(), request, fullOutput: '', ticks: [], events: [], inputsUsed: [], waitingInput: null,
+    resolveInput: null, status: 'running', result: null, timer: null,
+  };
+  armRunTimeout(session);
   void runScheduler(request.processes, request.mode, request, {
     maxInstructions: MAX_INSTRUCTIONS,
     output: (text) => { session.fullOutput += text; },
     tick: (tick) => session.ticks.push(tick),
     event: (event) => session.events.push(event),
     input: (process, register) => new Promise<string>((resolve) => {
+      if (session.timer) clearTimeout(session.timer);
+      session.timer = null;
       session.waitingInput = { process, register };
       session.resolveInput = resolve;
     }),
@@ -166,7 +202,10 @@ function startSession(request: RunRequest): Session {
     if (session.status === 'done') return;
     session.result = makeResult(session, [], error);
     session.status = 'done';
-  }).finally(() => clearTimeout(session.timer));
+  }).finally(() => {
+    if (session.timer) clearTimeout(session.timer);
+    session.timer = null;
+  });
   return session;
 }
 
@@ -234,6 +273,7 @@ export function schedulerBridge(options: { frontendDir: string }): Plugin {
         session.waitingInput = null;
         const resolve = session.resolveInput;
         session.resolveInput = null;
+        armRunTimeout(session);
         resolve(value.trim());
         sendJson(res, 200, { ok: true });
       }).catch((error: unknown) => sendJson(res, 400, { message: error instanceof Error ? error.message : String(error) }));
