@@ -8,6 +8,8 @@ import {
   DEFAULT_PREEMPTION_DURATION,
   buildRunSummary,
   hasInstructions,
+  isDeadlineMode,
+  isPriorityMode,
   MAX_INSTRUCTIONS,
   MAX_EVENT_DURATION,
   MAX_PROCESSES,
@@ -83,22 +85,27 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
       return { ok: false, message: 'A chegada deve ser um inteiro maior ou igual a 0.' };
     }
 
-    const rawPriority = record?.priority;
-    let priority = data.mode === 'custom' ? 0 : 1;
-    if (rawPriority !== undefined && rawPriority !== null) {
-      if (typeof rawPriority !== 'number' || (data.mode === 'custom' ? !Number.isFinite(rawPriority) : !Number.isInteger(rawPriority) || rawPriority < 1)) {
-        return { ok: false, message: data.mode === 'custom' ? 'A prioridade autoral deve ser finita.' : 'A prioridade deve ser um inteiro >= 1 (1 é a maior prioridade).' };
+    const mode = data.mode as SchedulerMode;
+    let priority = mode === 'custom' ? 0 : 1;
+    if (isPriorityMode(mode)) {
+      const rawPriority = record?.priority;
+      if (rawPriority !== undefined && rawPriority !== null) {
+        if (typeof rawPriority !== 'number' || (mode === 'custom' ? !Number.isFinite(rawPriority) : !Number.isInteger(rawPriority) || rawPriority < 1)) {
+          return { ok: false, message: mode === 'custom' ? 'A prioridade autoral deve ser finita.' : 'A prioridade deve ser um inteiro >= 1 (1 é a maior prioridade).' };
+        }
+        priority = rawPriority;
       }
-      priority = rawPriority;
     }
 
-    const rawDeadline = record?.deadline;
     let deadline: number | null = null;
-    if (rawDeadline !== undefined && rawDeadline !== null && rawDeadline !== '') {
-      if (typeof rawDeadline !== 'number' || !Number.isInteger(rawDeadline) || rawDeadline < 0) {
-        return { ok: false, message: 'O deadline deve ser um instante inteiro >= 0, ou vazio.' };
+    if (isDeadlineMode(mode)) {
+      const rawDeadline = record?.deadline;
+      if (rawDeadline !== undefined && rawDeadline !== null && rawDeadline !== '') {
+        if (typeof rawDeadline !== 'number' || !Number.isInteger(rawDeadline) || rawDeadline < 0) {
+          return { ok: false, message: 'O prazo relativo deve ser um inteiro >= 0, ou vazio.' };
+        }
+        deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
       }
-      deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
     }
 
     processes.push({
@@ -124,27 +131,32 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
 
 function makeResult(session: Session, finishedProcesses: ProcessState[] = [], error: unknown = null, timedOut = false): RunResult {
   const events = [...session.events];
-  const summary = buildRunSummary(finishedProcesses, session.ticks, events);
+  const deadlineEnabled = isDeadlineMode(session.request.mode);
+  const summary = buildRunSummary(finishedProcesses, session.ticks, events, session.request.mode);
   const processes: ProcessSummary[] = session.request.processes.map((input, id) => {
     const processEvents = events.filter((event) => event.process === id);
     const exits = events.filter((event) => event.kind === 'exit');
     const exitIndex = exits.findIndex((event) => event.process === id);
     const state = finishedProcesses.find((process) => process.id === id);
+    const arrivalTime = state?.arrivalTime ?? input.arrivalTime ?? 0;
     const priority = state?.priority ?? input.priority ?? 0;
-    const rawDeadline = state?.deadline ?? input.deadline ?? Infinity;
-    const deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
     const computed = summary.processes.find((process) => process.id === id);
+    const fallbackDeadline =
+      deadlineEnabled && input.deadline !== undefined && input.deadline !== null && Number.isFinite(input.deadline)
+        ? arrivalTime + input.deadline
+        : null;
+    const deadline = deadlineEnabled ? (state ? (computed?.deadline ?? null) : fallbackDeadline) : null;
     const turnaroundTime = computed?.turnaroundTime ?? null;
-    const missedDeadline = computed?.missedDeadline ?? null;
+    const missedDeadline = deadlineEnabled ? (computed?.missedDeadline ?? null) : false;
     return {
       id,
       label: state?.label ?? input.label ?? `P${id}`,
-      arrivalTime: state?.arrivalTime ?? input.arrivalTime ?? 0,
+      arrivalTime,
       executionTime: state?.executedTicks ?? input.executionTime ?? 0,
       priority,
       deadline,
       missedDeadline,
-      deadlineOk: computed?.deadlineOk ?? null,
+      deadlineOk: deadlineEnabled ? (computed?.deadlineOk ?? null) : null,
       startTime: state?.startTime ?? null,
       startTimes: state?.startTimes ?? [],
       completionTime: state?.completionTime ?? null,

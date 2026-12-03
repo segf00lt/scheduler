@@ -1,5 +1,5 @@
 import type { RunResult } from '../types.js';
-import { MODES, PROCESS_COLORS } from '../constants.js';
+import { isDeadlineMode, isPriorityMode, MODES, PROCESS_COLORS } from '../constants.js';
 
 interface Props {
   result: RunResult;
@@ -10,9 +10,11 @@ const fmtTurnaround = (value: number) => `${value.toLocaleString('pt-BR', { maxi
 export function SummaryView({ result }: Props) {
   const { processes, events, mode, inputsUsed } = result;
   const modeInfo = MODES.find((m) => m.id === mode);
+  const showDeadline = isDeadlineMode(mode);
+  const showPriority = isPriorityMode(mode);
   const finished = processes.filter((p) => p.exitOrder !== null).length;
   const prints = events.filter((e) => e.kind === 'print').length;
-  const withDeadline = processes.filter((p) => p.deadline !== null);
+  const withDeadline = showDeadline ? processes.filter((p) => p.deadline !== null) : [];
   const metDeadline = withDeadline.filter((p) => p.deadlineOk === true).length;
   const metrics = result.metrics;
 
@@ -52,13 +54,13 @@ export function SummaryView({ result }: Props) {
               <th scope="col">Processo</th>
               <th scope="col">Chegada</th>
               <th scope="col">Execução</th>
-              <th scope="col">Deadline</th>
-              <th scope="col">Prioridade</th>
+              {showDeadline && <th scope="col">Deadline</th>}
+              {showPriority && <th scope="col">Prioridade</th>}
               <th scope="col">Início(s)</th>
               <th scope="col">Término</th>
               <th scope="col">Espera</th>
               <th scope="col">Turnaround</th>
-              <th scope="col">Deadline OK?</th>
+              {showDeadline && <th scope="col">Deadline OK?</th>}
               <th scope="col">Preempções</th>
             </tr>
           </thead>
@@ -75,20 +77,24 @@ export function SummaryView({ result }: Props) {
                 </th>
                 <td>{stat.arrivalTime ?? '—'}</td>
                 <td>{stat.executionTime ?? '—'}</td>
-                <td>{stat.deadline === null ? '—' : stat.deadline}</td>
-                <td>{stat.priority}</td>
+                {showDeadline && <td>{stat.deadline === null ? '—' : stat.deadline}</td>}
+                {showPriority && <td>{stat.priority}</td>}
                 <td>{stat.startTimes?.join(', ') || '—'}</td>
                 <td>{stat.completionTime ?? '—'}</td>
                 <td>{stat.waitingTime ?? '—'}</td>
                 <td>{stat.turnaroundTime ?? '—'}</td>
-                <td>{stat.deadlineOk === null || stat.deadlineOk === undefined ? '—' : stat.deadlineOk ? 'Sim' : 'Não'}</td>
+                {showDeadline && (
+                  <td>{stat.deadlineOk === null || stat.deadlineOk === undefined ? '—' : stat.deadlineOk ? 'Sim' : 'Não'}</td>
+                )}
                 <td>{stat.preemptions}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="hint">Conclusão dos prazos usa o instante absoluto de término comparado ao deadline absoluto.</p>
+      {showDeadline && (
+        <p className="hint">A coluna Deadline exibe o instante limite relativo à chegada (chegada + prazo informado).</p>
+      )}
     </div>
   );
 }

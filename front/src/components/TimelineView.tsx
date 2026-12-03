@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { isBlockingEvent } from '../../../back/scheduler.js';
 import type { RunResult, SchedulerEvent } from '../types.js';
-import { DEADLINE_MISSED_COLOR, EVENT_META, EXECUTION_COLOR, IDLE_COLOR, PROCESS_COLORS } from '../constants.js';
+import { DEADLINE_MISSED_COLOR, EVENT_META, EXECUTION_COLOR, IDLE_COLOR, isDeadlineMode, PROCESS_COLORS } from '../constants.js';
 
 interface Props {
   result: RunResult;
@@ -22,17 +22,33 @@ const STATE_TEXT: Record<ProcState, string> = {
 };
 
 // Gantt por instante simulado: instruções e durações de eventos do backend.
+// `process.deadline` já vem normalizado pelo backend/bridge como `arrivalTime + prazo` (apenas em modos com deadline).
+function effectiveDeadlineOf(process: RunResult['processes'][number] | undefined, showDeadline: boolean): number | null {
+  if (!showDeadline || !process || process.deadline === null) return null;
+  return process.deadline;
+}
+
 export function TimelineView({ result }: Props) {
   const { ticks, events, processes, totalTicks } = result;
+  const showDeadline = isDeadlineMode(result.mode);
   const [selected, setSelected] = useState(0);
 
   const colorOf = (process: number) => PROCESS_COLORS[process] ?? PROCESS_COLORS[0];
   const rows = processes.map((p) => p.id);
   const processById = new Map(processes.map((process) => [process.id, process]));
   const deadlinesAt = new Map<number, number[]>();
-  for (const process of processes) {
-    if (process.deadline !== null) deadlinesAt.set(process.deadline, [...(deadlinesAt.get(process.deadline) ?? []), process.id]);
+  if (showDeadline) {
+    for (const process of processes) {
+      const effective = effectiveDeadlineOf(process, showDeadline);
+      if (effective !== null) deadlinesAt.set(effective, [...(deadlinesAt.get(effective) ?? []), process.id]);
+    }
   }
+
+  const globalDeadlineShadow = (tick: number): { boxShadow: string } | undefined => {
+    if (deadlinesAt.has(tick)) return { boxShadow: 'inset 2px 0 var(--text-2)' };
+    if (tick === totalTicks - 1 && deadlinesAt.has(totalTicks)) return { boxShadow: 'inset -2px 0 var(--text-2)' };
+    return undefined;
+  };
 
   // Instante em que cada processo executou a última instrução (depois disso ele já terminou).
   const finishTick = new Map<number, number>();
@@ -101,7 +117,7 @@ export function TimelineView({ result }: Props) {
               type="button"
               key={`h-${t}`}
               className={`gantt-head ${t === selected ? 'is-now' : ''}`}
-              style={deadlinesAt.has(t) ? { boxShadow: 'inset 2px 0 var(--text-2)' } : undefined}
+              style={globalDeadlineShadow(t)}
               onClick={() => setSelected(t)}
               aria-label={`Instante ${t}`}
             >
@@ -113,6 +129,8 @@ export function TimelineView({ result }: Props) {
           {Array.from({ length: totalTicks }, (_, t) => {
             const slot = ticks[t];
             const owner = slot?.process;
+            const ownerProc = owner !== undefined ? processById.get(owner) : undefined;
+            const ownerEffectiveDeadline = effectiveDeadlineOf(ownerProc, showDeadline);
             const cpuEvent = slot?.kind === 'blocking' ? 'bloqueio' : slot?.kind === 'preemption' ? 'troca' : null;
             return (
               <button
@@ -121,9 +139,9 @@ export function TimelineView({ result }: Props) {
                 className={`gantt-cell ${cpuEvent ? `cpu-${slot?.kind}` : ''} ${t === selected ? 'is-now' : ''}`}
                 style={{
                   background: slot?.kind === 'instruction'
-                    ? (processById.get(owner!)?.deadlineOk === false && t >= (processById.get(owner!)?.deadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR)
+                    ? (showDeadline && ownerProc?.deadlineOk === false && t >= (ownerEffectiveDeadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR)
                     : slot?.kind === 'preemption' ? EVENT_META.preempt.color : IDLE_COLOR,
-                  ...(deadlinesAt.has(t) ? { boxShadow: 'inset 2px 0 var(--text-2)' } : {}),
+                  ...(globalDeadlineShadow(t) ?? {}),
                 }}
                 onClick={() => setSelected(t)}
                 aria-label={`Instante ${t}: ${slot?.kind === 'instruction' ? `CPU executa P${owner}` : slot?.kind === 'blocking' ? `CPU livre enquanto P${owner} bloqueia` : `troca de processo após preempção de P${owner}`}`}
@@ -142,7 +160,7 @@ export function TimelineView({ result }: Props) {
               processId={p}
               color={colorOf(p)}
               processInfo={processById.get(p)!}
-              deadlineMarker={(tick) => deadlinesAt.has(tick)}
+              showDeadline={showDeadline}
               totalTicks={totalTicks}
               ticks={ticks}
               selected={selected}
@@ -197,10 +215,12 @@ export function TimelineView({ result }: Props) {
           <span className="legend-swatch" style={{ background: EXECUTION_COLOR }} aria-hidden="true" />
           Execução
         </li>
-        <li className="legend-item">
-          <span className="legend-swatch" style={{ background: DEADLINE_MISSED_COLOR }} aria-hidden="true" />
-          Execução após deadline estourado
-        </li>
+        {showDeadline && (
+          <li className="legend-item">
+            <span className="legend-swatch" style={{ background: DEADLINE_MISSED_COLOR }} aria-hidden="true" />
+            Execução após deadline estourado
+          </li>
+        )}
         <li className="legend-item">
           <span className="legend-swatch tint" aria-hidden="true" />
           Esperando a vez
@@ -209,7 +229,9 @@ export function TimelineView({ result }: Props) {
           <span className="legend-swatch" style={{ background: IDLE_COLOR }} aria-hidden="true" />
           CPU livre durante bloqueio
         </li>
-        <li className="legend-item"><span className="deadline-legend-marker" aria-hidden="true" />Instante de deadline</li>
+        {showDeadline && (
+          <li className="legend-item"><span className="deadline-legend-marker" aria-hidden="true" />Instante de deadline</li>
+        )}
         {(Object.keys(EVENT_META) as SchedulerEvent['kind'][]).map((kind) => (
           <li key={kind} className="legend-item">
             <span className="legend-swatch" style={{ background: EVENT_META[kind].color }} aria-hidden="true" />
@@ -225,7 +247,7 @@ interface ProcessRowProps {
   processId: number;
   color: string;
   processInfo: RunResult['processes'][number];
-  deadlineMarker: (tick: number) => boolean;
+  showDeadline: boolean;
   totalTicks: number;
   ticks: RunResult['ticks'];
   selected: number;
@@ -234,7 +256,14 @@ interface ProcessRowProps {
   onSelect: (tick: number) => void;
 }
 
-function ProcessRow({ processId, color, processInfo, deadlineMarker, totalTicks, ticks, selected, stateOf, eventsAt, onSelect }: ProcessRowProps) {
+function ProcessRow({ processId, color, processInfo, showDeadline, totalTicks, ticks, selected, stateOf, eventsAt, onSelect }: ProcessRowProps) {
+  const effectiveDeadline = effectiveDeadlineOf(processInfo, showDeadline);
+  const rowDeadlineShadow = (tick: number): { boxShadow: string } | undefined => {
+    if (effectiveDeadline === null) return undefined;
+    if (tick === effectiveDeadline) return { boxShadow: 'inset 2px 0 var(--text-2)' };
+    if (effectiveDeadline === totalTicks && tick === totalTicks - 1) return { boxShadow: 'inset -2px 0 var(--text-2)' };
+    return undefined;
+  };
   return (
     <>
       <div className="gantt-label process-label" style={{ borderLeftColor: color }}>
@@ -256,11 +285,11 @@ function ProcessRow({ processId, color, processInfo, deadlineMarker, totalTicks,
             className={`gantt-cell cell-${state} ${t === selected ? 'is-now' : ''}`}
             style={{
               background: eventColor ?? (state === 'run'
-                ? processInfo.deadlineOk === false && t >= (processInfo.deadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR
+                ? showDeadline && processInfo.deadlineOk === false && t >= (effectiveDeadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR
                 : state === 'ready'
                   ? `color-mix(in srgb, ${color} 22%, transparent)`
                   : undefined),
-              ...(deadlineMarker(t) ? { boxShadow: 'inset 2px 0 var(--text-2)' } : {}),
+              ...(rowDeadlineShadow(t) ?? {}),
             }}
             onClick={() => onSelect(t)}
             aria-label={`Instante ${t}: P${processId} ${STATE_TEXT[state]}`}

@@ -1,5 +1,5 @@
-import type { ProgramInfo, SchedulerEvent } from '../types.js';
-import { MAX_PROCESSES, PROCESS_COLORS } from '../constants.js';
+import type { ProgramInfo, SchedulerEvent, SchedulerMode } from '../types.js';
+import { isDeadlineMode, isPriorityMode, MAX_PROCESSES, PROCESS_COLORS } from '../constants.js';
 import { ProcessConsole } from './ProcessConsole.js';
 
 export interface ProcessDraft {
@@ -13,6 +13,7 @@ export interface ProcessDraft {
 }
 
 interface Props {
+  mode: SchedulerMode;
   programs: ProgramInfo[];
   processes: ProcessDraft[];
   activeIndex: number;
@@ -31,6 +32,8 @@ export function ProcessEditor(props: Props) {
   const { programs, processes, activeIndex, onProcessesChange } = props;
   const active = processes[activeIndex] ?? processes[0];
   const activeColor = PROCESS_COLORS[activeIndex] ?? PROCESS_COLORS[0];
+  const showPriority = isPriorityMode(props.mode);
+  const showDeadline = isDeadlineMode(props.mode);
 
   const updateActive = (patch: Partial<ProcessDraft>) =>
     onProcessesChange(processes.map((row, i) => (i === activeIndex ? { ...row, ...patch } : row)));
@@ -119,50 +122,60 @@ export function ProcessEditor(props: Props) {
         </select>
       </div>
 
-      <div className="field-grid">
-        <div className="field-row">
-          <label htmlFor="process-priority" className="field-label">
-            Prioridade (1 = maior)
-          </label>
-          <input
-            id="process-priority"
-            type="number"
-            step={1}
-            min={1}
-            placeholder="1"
-            className="text-input"
-            value={!active || Number.isNaN(active.priority) ? '' : active.priority}
-            onChange={(e) => updateActive({ priority: e.target.valueAsNumber })}
-            onBlur={() => {
-              if (active && (!Number.isInteger(active.priority) || active.priority < 1)) updateActive({ priority: 1 });
-            }}
-          />
-        </div>
+      {(showPriority || showDeadline) && (
+        <div className={showPriority && showDeadline ? 'field-grid' : undefined}>
+          {showPriority && (
+            <div className="field-row">
+              <label htmlFor="process-priority" className="field-label">
+                Prioridade (1 = maior)
+              </label>
+              <input
+                id="process-priority"
+                type="number"
+                step={1}
+                min={1}
+                placeholder="1"
+                className="text-input"
+                value={!active || Number.isNaN(active.priority) ? '' : active.priority}
+                onChange={(e) => updateActive({ priority: e.target.valueAsNumber })}
+                onBlur={() => {
+                  if (active && (!Number.isInteger(active.priority) || active.priority < 1)) updateActive({ priority: 1 });
+                }}
+              />
+            </div>
+          )}
 
-        <div className="field-row">
-          <label htmlFor="process-deadline" className="field-label">
-            Deadline absoluto
-          </label>
-          <input
-            id="process-deadline"
-            type="number"
-            min={0}
-            step={1}
-            className="text-input"
-            placeholder="Opcional (sem prazo)"
-            value={active?.deadline === null || active?.deadline === undefined ? '' : active.deadline}
-            onChange={(e) => {
-              const raw = e.target.value.trim();
-              updateActive({ deadline: raw === '' ? null : Number(raw) });
-            }}
-            onBlur={() => {
-              if (active?.deadline !== null && active?.deadline !== undefined && (!Number.isInteger(active.deadline) || active.deadline < 0)) {
-                updateActive({ deadline: null });
-              }
-            }}
-          />
+          {showDeadline && (
+            <div className="field-row">
+              <label
+                htmlFor="process-deadline"
+                className="field-label"
+                title="Prazo contado a partir da chegada do processo (limite efetivo = chegada + prazo)"
+              >
+                Deadline(relativo a chegada do processo no cpu)
+              </label>
+              <input
+                id="process-deadline"
+                type="number"
+                min={0}
+                step={1}
+                className="text-input"
+                placeholder="Opcional (sem prazo)"
+                value={active?.deadline === null || active?.deadline === undefined ? '' : active.deadline}
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  updateActive({ deadline: raw === '' ? null : Number(raw) });
+                }}
+                onBlur={() => {
+                  if (active?.deadline !== null && active?.deadline !== undefined && (!Number.isInteger(active.deadline) || active.deadline < 0)) {
+                    updateActive({ deadline: null });
+                  }
+                }}
+              />
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
       <div className="field-grid">
         <div className="field-row">
@@ -211,10 +224,11 @@ export function ProcessEditor(props: Props) {
       <details className="notice">
         <summary>O que significam os campos do processo?</summary>
         <p className="hint">
-          Um instante é uma unidade de tempo da simulação: cada instrução do assembly ocupa 1 instante de CPU. Chegada e deadline
-          são instantes absolutos, contados desde t = 0. Prioridade 1 é a maior. A duração fixa de CPU é opcional: quando preenchida,
-          o simulador não executa o processo com base no assembly, mas sim com base na duração delimitada. Deixe-a vazia para executar
-          o assembly. O CFS-Sim não usa quantum.
+          Um instante é uma unidade de tempo da simulação: cada instrução do assembly ocupa 1 instante de CPU. A chegada é um instante
+          contado desde t = 0{showDeadline ? ', e o prazo é relativo ao tempo de chegada (chegada + prazo)' : ''}.
+          {showPriority ? ' Prioridade 1 é a maior.' : ''} A duração fixa de CPU é opcional: quando preenchida, o simulador não executa
+          o processo com base no assembly, mas sim com base na duração delimitada. Deixe-a vazia para executar o assembly. O CFS-Sim
+          não usa quantum.
         </p>
       </details>
 

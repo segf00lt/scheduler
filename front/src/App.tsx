@@ -3,7 +3,7 @@ import { fetchPrograms, getRunSnapshot, startScheduler, submitRunInput } from '.
 import { ProcessEditor, type ProcessDraft } from './components/ProcessEditor.js';
 import { ResultView } from './components/ResultView.js';
 import { TopBar } from './components/TopBar.js';
-import { DEFAULT_BLOCKING_DURATION, DEFAULT_PREEMPTION_DURATION, DEFAULT_QUANTUM, MODES } from './constants.js';
+import { DEFAULT_BLOCKING_DURATION, DEFAULT_PREEMPTION_DURATION, DEFAULT_QUANTUM, isDeadlineMode, isPriorityMode, MODES } from './constants.js';
 import type { ProgramInfo, RunResult, SchedulerEvent, SchedulerMode } from './types.js';
 
 // Os dois primeiros exemplos vêm carregados. São os mesmos arquivos de tests/ do back-end.
@@ -66,8 +66,10 @@ export default function App() {
           ...(draft.executionTime !== null && Number.isInteger(draft.executionTime) && draft.executionTime > 0
             ? { executionTime: draft.executionTime }
             : { source: draft.source }),
-          priority: Number.isInteger(draft.priority) && draft.priority >= 1 ? draft.priority : 1,
-          deadline: draft.deadline !== null && Number.isFinite(draft.deadline) ? draft.deadline : null,
+          priority: isPriorityMode(mode) && Number.isFinite(draft.priority)
+            ? (mode === 'custom' ? draft.priority : (Number.isInteger(draft.priority) && draft.priority >= 1 ? draft.priority : 1))
+            : 1,
+          deadline: isDeadlineMode(mode) && draft.deadline !== null && Number.isFinite(draft.deadline) ? draft.deadline : null,
           arrivalTime: Number.isInteger(draft.arrivalTime) && draft.arrivalTime >= 0 ? draft.arrivalTime : 0,
         })),
       });
@@ -129,6 +131,7 @@ export default function App() {
             </div>
           )}
           <ProcessEditor
+            mode={mode}
             programs={programs}
             processes={processes}
             activeIndex={activeProcess}
