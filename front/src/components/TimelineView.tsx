@@ -22,8 +22,7 @@ const STATE_TEXT: Record<ProcState, string> = {
 };
 
 // Gantt por instante simulado: instruções e durações de eventos do backend.
-// `process.deadline` já vem normalizado pelo backend/bridge como `arrivalTime + prazo` (apenas em modos com deadline).
-function effectiveDeadlineOf(process: RunResult['processes'][number] | undefined, showDeadline: boolean): number | null {
+function deadlineOf(process: RunResult['processes'][number] | undefined, showDeadline: boolean): number | null {
   if (!showDeadline || !process || process.deadline === null) return null;
   return process.deadline;
 }
@@ -39,8 +38,8 @@ export function TimelineView({ result }: Props) {
   const deadlinesAt = new Map<number, number[]>();
   if (showDeadline) {
     for (const process of processes) {
-      const effective = effectiveDeadlineOf(process, showDeadline);
-      if (effective !== null) deadlinesAt.set(effective, [...(deadlinesAt.get(effective) ?? []), process.id]);
+      const deadline = deadlineOf(process, showDeadline);
+      if (deadline !== null) deadlinesAt.set(deadline, [...(deadlinesAt.get(deadline) ?? []), process.id]);
     }
   }
 
@@ -130,7 +129,7 @@ export function TimelineView({ result }: Props) {
             const slot = ticks[t];
             const owner = slot?.process;
             const ownerProc = owner !== undefined ? processById.get(owner) : undefined;
-            const ownerEffectiveDeadline = effectiveDeadlineOf(ownerProc, showDeadline);
+            const ownerDeadline = deadlineOf(ownerProc, showDeadline);
             const cpuEvent = slot?.kind === 'blocking' ? 'bloqueio' : slot?.kind === 'preemption' ? 'troca' : null;
             return (
               <button
@@ -139,7 +138,7 @@ export function TimelineView({ result }: Props) {
                 className={`gantt-cell ${cpuEvent ? `cpu-${slot?.kind}` : ''} ${t === selected ? 'is-now' : ''}`}
                 style={{
                   background: slot?.kind === 'instruction'
-                    ? (showDeadline && ownerProc?.deadlineOk === false && t >= (ownerEffectiveDeadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR)
+                    ? (showDeadline && ownerProc?.deadlineOk === false && t >= (ownerDeadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR)
                     : slot?.kind === 'preemption' ? EVENT_META.preempt.color : IDLE_COLOR,
                   ...(globalDeadlineShadow(t) ?? {}),
                 }}
@@ -257,11 +256,11 @@ interface ProcessRowProps {
 }
 
 function ProcessRow({ processId, color, processInfo, showDeadline, totalTicks, ticks, selected, stateOf, eventsAt, onSelect }: ProcessRowProps) {
-  const effectiveDeadline = effectiveDeadlineOf(processInfo, showDeadline);
+  const deadline = deadlineOf(processInfo, showDeadline);
   const rowDeadlineShadow = (tick: number): { boxShadow: string } | undefined => {
-    if (effectiveDeadline === null) return undefined;
-    if (tick === effectiveDeadline) return { boxShadow: 'inset 2px 0 var(--text-2)' };
-    if (effectiveDeadline === totalTicks && tick === totalTicks - 1) return { boxShadow: 'inset -2px 0 var(--text-2)' };
+    if (deadline === null) return undefined;
+    if (tick === deadline) return { boxShadow: 'inset 2px 0 var(--text-2)' };
+    if (deadline === totalTicks && tick === totalTicks - 1) return { boxShadow: 'inset -2px 0 var(--text-2)' };
     return undefined;
   };
   return (
@@ -285,7 +284,7 @@ function ProcessRow({ processId, color, processInfo, showDeadline, totalTicks, t
             className={`gantt-cell cell-${state} ${t === selected ? 'is-now' : ''}`}
             style={{
               background: eventColor ?? (state === 'run'
-                ? showDeadline && processInfo.deadlineOk === false && t >= (effectiveDeadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR
+                ? showDeadline && processInfo.deadlineOk === false && t >= (deadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR
                 : state === 'ready'
                   ? `color-mix(in srgb, ${color} 22%, transparent)`
                   : undefined),

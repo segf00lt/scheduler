@@ -93,7 +93,7 @@ export function SummaryView({ result }: Props) {
         </table>
       </div>
       {showDeadline && (
-        <p className="hint">A coluna Deadline exibe o instante limite relativo à chegada (chegada + prazo informado).</p>
+        <p className="hint">Conclusão dos prazos usa o instante absoluto de término comparado ao deadline absoluto.</p>
       )}
     </div>
   );

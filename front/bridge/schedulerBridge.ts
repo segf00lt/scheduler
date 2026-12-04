@@ -102,7 +102,7 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
       const rawDeadline = record?.deadline;
       if (rawDeadline !== undefined && rawDeadline !== null && rawDeadline !== '') {
         if (typeof rawDeadline !== 'number' || !Number.isInteger(rawDeadline) || rawDeadline < 0) {
-          return { ok: false, message: 'O prazo relativo deve ser um inteiro >= 0, ou vazio.' };
+          return { ok: false, message: 'O deadline deve ser um instante inteiro >= 0, ou vazio.' };
         }
         deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
       }
@@ -143,7 +143,7 @@ function makeResult(session: Session, finishedProcesses: ProcessState[] = [], er
     const computed = summary.processes.find((process) => process.id === id);
     const fallbackDeadline =
       deadlineEnabled && input.deadline !== undefined && input.deadline !== null && Number.isFinite(input.deadline)
-        ? arrivalTime + input.deadline
+        ? input.deadline
         : null;
     const deadline = deadlineEnabled ? (state ? (computed?.deadline ?? null) : fallbackDeadline) : null;
     const turnaroundTime = computed?.turnaroundTime ?? null;

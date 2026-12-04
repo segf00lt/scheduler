@@ -150,9 +150,9 @@ export function ProcessEditor(props: Props) {
               <label
                 htmlFor="process-deadline"
                 className="field-label"
-                title="Prazo contado a partir da chegada do processo (limite efetivo = chegada + prazo)"
+                title="Instante máximo desejado (absoluto, contado desde t = 0)"
               >
-                Deadline(relativo a chegada do processo no cpu)
+                Deadline absoluto (u.t.)
               </label>
               <input
                 id="process-deadline"
@@ -224,8 +224,10 @@ export function ProcessEditor(props: Props) {
       <details className="notice">
         <summary>O que significam os campos do processo?</summary>
         <p className="hint">
-          Um instante é uma unidade de tempo da simulação: cada instrução do assembly ocupa 1 instante de CPU. A chegada é um instante
-          contado desde t = 0{showDeadline ? ', e o prazo é relativo ao tempo de chegada (chegada + prazo)' : ''}.
+          Um instante é uma unidade de tempo da simulação: cada instrução do assembly ocupa 1 instante de CPU.
+          {showDeadline
+            ? ' Chegada e deadline são instantes absolutos, contados desde t = 0.'
+            : ' A chegada é um instante contado desde t = 0.'}
           {showPriority ? ' Prioridade 1 é a maior.' : ''} A duração fixa de CPU é opcional: quando preenchida, o simulador não executa
           o processo com base no assembly, mas sim com base na duração delimitada. Deixe-a vazia para executar o assembly. O CFS-Sim
           não usa quantum.

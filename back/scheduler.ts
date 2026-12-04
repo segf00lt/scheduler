@@ -773,10 +773,9 @@ export async function runScheduler(sources: (string | ProcessInput)[], mode: Sch
     else assert(Number.isInteger(priority) && priority >= 1, `Invalid priority '${priority}' for process ${id}`);
     assert(!Number.isNaN(rawDeadline) && rawDeadline >= 0, `Invalid deadline '${rawDeadline}' for process ${id}`);
     assert(Number.isInteger(arrivalTime) && arrivalTime >= 0, `Invalid arrivalTime '${arrivalTime}' for process ${id}`);
-    const effectiveDeadline = Number.isFinite(rawDeadline) ? arrivalTime + rawDeadline : Infinity;
 
     const program = hasSource ? assemble(input.source!) : createSyntheticProgram(input.executionTime!);
-    return createProcess(program, id, priority, effectiveDeadline, arrivalTime, label);
+    return createProcess(program, id, priority, rawDeadline, arrivalTime, label);
   });
   return processScheduler(queue, mode, options, callbacks);
 }
