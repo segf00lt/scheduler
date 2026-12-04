@@ -63,17 +63,17 @@ const MODE_PRESENTATION: Record<SchedulerMode, Omit<ModeInfo, 'id' | 'preemptive
   priority: {
     label: 'Prioridade',
     title: 'Prioridade',
-    note: 'Preemptivo por prioridade: 1 é a maior prioridade. Uma tarefa mais urgente pode interromper a atual quando chega.',
+    note: 'Usa quantum e ordena a fila por prioridade (1 = maior). Ao fim de cada fatia, escolhe o processo pronto mais prioritário.',
   },
   cfs: {
     label: 'CFS-Sim',
     title: 'CFS-Sim (justiça por tempo virtual)',
-    note: 'Seleciona o processo com menor vruntime. A prioridade altera o peso do tempo virtual; o quantum fixo não é usado.',
+    note: 'Seleciona o processo com menor vruntime a cada fatia de quantum, acumulando deltaT * w(prioridade).',
   },
   edf: {
     label: 'EDF',
     title: 'EDF (menor deadline primeiro)',
-    note: 'Preemptivo pelo menor deadline absoluto. Uma tarefa com prazo mais cedo pode interromper a atual quando chega.',
+    note: 'Usa quantum e ordena a fila pelo menor deadline absoluto. Ao fim de cada fatia, escolhe o processo pronto com prazo mais próximo.',
   },
   custom: {
     label: 'EDF com Prioridade',

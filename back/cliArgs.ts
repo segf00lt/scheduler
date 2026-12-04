@@ -204,7 +204,19 @@ export function loadJsonScenario(
 
     const rawDeadline = rec.deadline;
     let deadline = Infinity;
-    if (rawDeadline !== undefined && rawDeadline !== null) {
+    if (mode === 'edf') {
+      if (
+        rawDeadline === undefined ||
+        rawDeadline === null ||
+        typeof rawDeadline !== 'number' ||
+        Number.isNaN(rawDeadline) ||
+        !Number.isFinite(rawDeadline) ||
+        rawDeadline < 0
+      ) {
+        throw new Error(`Mode 'edf' requires a finite deadline >= 0 for process ${label ?? idx}`);
+      }
+      deadline = rawDeadline;
+    } else if (rawDeadline !== undefined && rawDeadline !== null) {
       if (typeof rawDeadline !== 'number' || Number.isNaN(rawDeadline) || rawDeadline < 0) {
         throw new Error(`Invalid deadline '${String(rawDeadline)}' for process ${label ?? idx}`);
       }
@@ -283,6 +295,9 @@ export function parseProcessArg(arg: string, mode: SchedulerMode): ParsedProcess
   const arrivalTime = rawArrivalTime !== undefined && rawArrivalTime.trim() !== '' ? Number(rawArrivalTime) : 0;
 
   if (Number.isNaN(deadline) || deadline < 0) throw new Error(`Invalid deadline '${rawDeadline}'`);
+  if (mode === 'edf' && !Number.isFinite(deadline)) {
+    throw new Error(`Mode 'edf' requires a finite deadline >= 0 in '${arg}'`);
+  }
   if (mode === 'custom') {
     if (!Number.isFinite(priority)) throw new Error(`Invalid priority '${rawPriority}'`);
   } else if (!Number.isInteger(priority) || priority < 1) {

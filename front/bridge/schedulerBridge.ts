@@ -100,11 +100,21 @@ function parseRunRequest(body: unknown): { ok: true; value: RunRequest } | { ok:
     let deadline: number | null = null;
     if (isDeadlineMode(mode)) {
       const rawDeadline = record?.deadline;
-      if (rawDeadline !== undefined && rawDeadline !== null && rawDeadline !== '') {
-        if (typeof rawDeadline !== 'number' || !Number.isInteger(rawDeadline) || rawDeadline < 0) {
-          return { ok: false, message: 'O deadline deve ser um instante inteiro >= 0, ou vazio.' };
+      const isEmptyDeadline = rawDeadline === undefined || rawDeadline === null || rawDeadline === '';
+      if (mode === 'edf' && isEmptyDeadline) {
+        return { ok: false, message: `No modo EDF, informe um deadline inteiro >= 0 para P${processes.length}.` };
+      }
+      if (!isEmptyDeadline) {
+        if (typeof rawDeadline !== 'number' || !Number.isFinite(rawDeadline) || !Number.isInteger(rawDeadline) || rawDeadline < 0) {
+          return {
+            ok: false,
+            message:
+              mode === 'edf'
+                ? 'No modo EDF, o deadline é obrigatório e deve ser um inteiro finito >= 0.'
+                : 'O deadline deve ser um instante inteiro >= 0, ou vazio.',
+          };
         }
-        deadline = Number.isFinite(rawDeadline) ? rawDeadline : null;
+        deadline = rawDeadline;
       }
     }
 

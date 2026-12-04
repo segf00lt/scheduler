@@ -161,8 +161,9 @@ export function ProcessEditor(props: Props) {
                 type="number"
                 min={0}
                 step={1}
+                required={props.mode === 'edf'}
                 className="text-input"
-                placeholder="Opcional (sem prazo)"
+                placeholder={props.mode === 'edf' ? 'Obrigatório (>= 0)' : 'Opcional (sem prazo)'}
                 value={active?.deadline === null || active?.deadline === undefined ? '' : active.deadline}
                 onChange={(e) => {
                   const raw = e.target.value.trim();
@@ -231,8 +232,7 @@ export function ProcessEditor(props: Props) {
             ? ' Chegada e deadline são instantes absolutos, contados desde t = 0.'
             : ' A chegada é um instante contado desde t = 0.'}
           {showPriority ? ' Prioridade 1 é a maior.' : ''} A duração fixa de CPU é opcional: quando preenchida, o simulador não executa
-          o processo com base no assembly, mas sim com base na duração delimitada. Deixe-a vazia para executar o assembly. O CFS-Sim
-          não usa quantum.
+          o processo com base no assembly, mas sim com base na duração delimitada. Deixe-a vazia para executar o assembly.
         </p>
       </details>
 
