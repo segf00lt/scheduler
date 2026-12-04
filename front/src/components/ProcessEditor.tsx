@@ -106,6 +106,7 @@ export function ProcessEditor(props: Props) {
         <label htmlFor="example-select" className="field-label">
           Código assembly
         </label>
+        <div className="select-wrap">
         <select
           id="example-select"
           className="select"
@@ -120,6 +121,7 @@ export function ProcessEditor(props: Props) {
           ))}
           <option value="custom">Personalizado</option>
         </select>
+        </div>
       </div>
 
       {(showPriority || showDeadline) && (

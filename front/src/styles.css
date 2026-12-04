@@ -309,7 +309,7 @@ p {
 }
 
 .control.is-disabled {
-  background: var(--panel);
+  background: var(--panel-2);
 }
 
 .control.is-disabled .control-label,
@@ -672,6 +672,40 @@ p {
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--panel-2);
+}
+
+.select-wrap {
+  position: relative;
+}
+
+.select-wrap .select {
+  appearance: none;
+  padding-right: 42px;
+  cursor: pointer;
+}
+
+.select-wrap::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 17px;
+  width: 10px;
+  height: 10px;
+  border-right: 2px solid var(--text-2);
+  border-bottom: 2px solid var(--text-2);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.text-input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.text-input[type='number']::-webkit-inner-spin-button,
+.text-input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .select option {
