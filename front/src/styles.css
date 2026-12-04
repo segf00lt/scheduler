@@ -983,9 +983,9 @@ p {
 }
 
 .deadline-legend-marker {
-  width: 2px;
-  height: 14px;
-  background: currentColor;
+  width: 3px;
+  height: 16px;
+  background: #dc2626;
   margin: 0 5px;
 }
 
@@ -1001,6 +1001,19 @@ p {
 .gantt-grid {
   display: grid;
   min-width: max-content;
+  position: relative;
+}
+
+.gantt-deadline-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #dc2626;
+  transform: translateX(-1px);
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.95;
 }
 
 .gantt-corner,

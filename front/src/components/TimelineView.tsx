@@ -43,12 +43,6 @@ export function TimelineView({ result }: Props) {
     }
   }
 
-  const globalDeadlineShadow = (tick: number): { boxShadow: string } | undefined => {
-    if (deadlinesAt.has(tick)) return { boxShadow: 'inset 2px 0 var(--text-2)' };
-    if (tick === totalTicks - 1 && deadlinesAt.has(totalTicks)) return { boxShadow: 'inset -2px 0 var(--text-2)' };
-    return undefined;
-  };
-
   // Instante em que cada processo executou a última instrução (depois disso ele já terminou).
   const finishTick = new Map<number, number>();
   for (const event of events) {
@@ -116,7 +110,6 @@ export function TimelineView({ result }: Props) {
               type="button"
               key={`h-${t}`}
               className={`gantt-head ${t === selected ? 'is-now' : ''}`}
-              style={globalDeadlineShadow(t)}
               onClick={() => setSelected(t)}
               aria-label={`Instante ${t}`}
             >
@@ -140,7 +133,6 @@ export function TimelineView({ result }: Props) {
                   background: slot?.kind === 'instruction'
                     ? (showDeadline && ownerProc?.deadlineOk === false && t >= (ownerDeadline ?? Infinity) ? DEADLINE_MISSED_COLOR : EXECUTION_COLOR)
                     : slot?.kind === 'preemption' ? EVENT_META.preempt.color : IDLE_COLOR,
-                  ...(globalDeadlineShadow(t) ?? {}),
                 }}
                 onClick={() => setSelected(t)}
                 aria-label={`Instante ${t}: ${slot?.kind === 'instruction' ? `CPU executa P${owner}` : slot?.kind === 'blocking' ? `CPU livre enquanto P${owner} bloqueia` : `troca de processo após preempção de P${owner}`}`}
@@ -166,6 +158,14 @@ export function TimelineView({ result }: Props) {
               stateOf={(t) => stateOf(p, t)}
               eventsAt={eventsAt}
               onSelect={setSelected}
+            />
+          ))}
+          {[...deadlinesAt.keys()].map((tick) => (
+            <div
+              key={`deadline-${tick}`}
+              className="gantt-deadline-line"
+              style={{ left: `calc(84px + ${tick * CELL_PX}px)` }}
+              aria-hidden="true"
             />
           ))}
         </div>
@@ -257,12 +257,6 @@ interface ProcessRowProps {
 
 function ProcessRow({ processId, color, processInfo, showDeadline, totalTicks, ticks, selected, stateOf, eventsAt, onSelect }: ProcessRowProps) {
   const deadline = deadlineOf(processInfo, showDeadline);
-  const rowDeadlineShadow = (tick: number): { boxShadow: string } | undefined => {
-    if (deadline === null) return undefined;
-    if (tick === deadline) return { boxShadow: 'inset 2px 0 var(--text-2)' };
-    if (deadline === totalTicks && tick === totalTicks - 1) return { boxShadow: 'inset -2px 0 var(--text-2)' };
-    return undefined;
-  };
   return (
     <>
       <div className="gantt-label process-label" style={{ borderLeftColor: color }}>
@@ -288,7 +282,6 @@ function ProcessRow({ processId, color, processInfo, showDeadline, totalTicks, t
                 : state === 'ready'
                   ? `color-mix(in srgb, ${color} 22%, transparent)`
                   : undefined),
-              ...(rowDeadlineShadow(t) ?? {}),
             }}
             onClick={() => onSelect(t)}
             aria-label={`Instante ${t}: P${processId} ${STATE_TEXT[state]}`}
